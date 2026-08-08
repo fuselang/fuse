@@ -31,14 +31,18 @@ object Grin {
     case TermApp(_, t1, t2)         => isVarUsed(idx, t1) || isVarUsed(idx, t2)
     case TermClosure(_, _, _, body) => isVarUsed(idx + 1, body)
     case TermAbs(_, _, _, body, _)  => isVarUsed(idx + 1, body)
-    case TermLet(_, _, t1, t2)  => isVarUsed(idx, t1) || isVarUsed(idx + 1, t2)
-    case TermFix(_, t)          => isVarUsed(idx + 1, t)
+    case TermLet(_, _, t1, t2) => isVarUsed(idx, t1) || isVarUsed(idx + 1, t2)
+    // TermFix binds no context slot of its own (matching `Shifting.termMap`);
+    // the `^`-binder closure/abs inside it carries the slot.
+    case TermFix(_, t)          => isVarUsed(idx, t)
     case TermMatch(_, t, cases) =>
-      isVarUsed(idx, t) || cases.exists { case (_, body) =>
-        isVarUsed(idx, body)
+      isVarUsed(idx, t) || cases.exists { case (p, body) =>
+        isVarUsed(idx + patternArity(p), body)
       }
-    case TermTApp(_, t, _)     => isVarUsed(idx, t)
-    case TermTAbs(_, _, _, t)  => isVarUsed(idx, t)
+    case TermTApp(_, t, _) => isVarUsed(idx, t)
+    // Type binders occupy a term-context slot (matching `Shifting.termMap`).
+    case TermTAbs(_, _, _, t)  => isVarUsed(idx + 1, t)
+    case TermProj(_, t, _)     => isVarUsed(idx, t)
     case TermTag(_, _, t, _)   => isVarUsed(idx, t)
     case TermRecord(_, fields) =>
       fields.exists { case (_, t) => isVarUsed(idx, t) }
