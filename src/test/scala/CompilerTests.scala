@@ -972,8 +972,8 @@ fun main() -> i32
   }
   test("check generic trait functor implementation") {
     fuse("""
-trait Functor[A]:
-  fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
   # This how the desugared type should look like.
   # fun map[Self: Functor, A, B](self: Self[B], f: A -> B) -> Self[B];
 
@@ -981,8 +981,8 @@ type Option[T]:
   Some(T)
   None
 
-impl Functor for Option[A]:
-  fun map[B](self, f: A -> B) -> Option[B]
+impl Functor for Option:
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -998,19 +998,19 @@ fun main() -> i32
   }
   test("check generic trait monad implementation") {
     fuse("""
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1025,8 +1025,8 @@ fun main() -> i32
   test("check generic trait functor implementation wrong method type") {
     fuse(
       """
-trait Functor[A]:
-  fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
   # This how the desugared type should look like.
   # fun map[Self: Functor, A, B](self: Self[B], f: A -> B) -> Self[B];
 
@@ -1034,8 +1034,8 @@ type Option[T]:
   Some(T)
   None
 
-impl Functor for Option[A]:
-  fun map[B](self, f: A -> B) -> Option[A]
+impl Functor for Option:
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[A]
     match self:
       Some(v) => Some(v)
       _ => None
@@ -1056,23 +1056,23 @@ fun main() -> i32
   test("check generic trait monad with default implementation") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[T](a: T) -> Self[T];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[T](a: T) -> Option[T]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1087,10 +1087,11 @@ fun main() -> i32
 
   }
   test("check generic trait monad for state") {
-    fuse("""
-trait Monad[A]:
+    fuse(
+      """
+trait Monad:
   fun unit[B](a: B) -> Self[B];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
 type Tuple[A, B](A, B)
 
@@ -1108,12 +1109,12 @@ impl State[S, A]:
     match self.exec(s):
       Tuple(v, _) => v
 
-impl Monad for State[S, A]:
+impl Monad for State:
   fun unit[S, A](a: A) -> State[S, A]
     let f = (s: S) => Tuple(a, s) 
     State(f)
 
-  fun flat_map[B](self, f: A -> State[S, B]) -> State[S, B]
+  fun flat_map[S, A, B](self: State[S, A], f: A -> State[S, B]) -> State[S, B]
     let r = s => {
       let v = (self.run)(s)
       f(v.1).exec(v.2)
@@ -1124,38 +1125,103 @@ fun main() -> i32
   let s = State::unit(5)
   let s1 = s.flat_map(i => State(a => Tuple(a + i, i)))
   s1.value(2)
-        """)
+        """,
+      CheckOutput(
+        Some(
+          "trait `Monad` expects kind `* -> *`, but `State` has kind `* -> * -> *`"
+        )
+      )
+    )
   }
-  test("check generic traits monad + show with default implementation") {
+  test("check trait instance rejects type arguments on the type") {
     fuse(
       """
-trait Monad[A]:
-  fun unit[B](a: B) -> Self[B];
-
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-
-  fun map[B](self, f: A -> B) -> Self[B]
-    let f = a => Self::unit(f(a))
-    self.flat_map(f)
-
-trait Show[A]:
-  fun show() -> str;
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Functor for Option[A]:
+  fun map[B](self, f: A -> B) -> Option[B]
+    match self:
+      Some(v) => Some(f(v))
+      _ => None
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "type arguments are not allowed on `Option` in a trait instance; write `impl Functor for Option:` and annotate `self: Option[A]` in the methods"
+        )
+      )
+    )
+  }
+  test("check trait rejects type parameters") {
+    fuse(
+      """
+trait Functor[A]:
+  fun map[B](self, f: A -> B) -> Self[B];
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "trait `Functor` cannot take type parameters `[A]`; declare them on the methods and annotate `self: Self[A]`"
+        )
+      )
+    )
+  }
+  test("check trait rejects inconsistent self arity") {
+    fuse(
+      """
+trait Weird:
+  fun a[A](self: Self[A]) -> i32;
+  fun b[A, B](self: Self[A, B]) -> i32;
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "`Self` is applied to different numbers of type arguments (1, 2) in trait `Weird`"
+        )
+      )
+    )
+  }
+  test("check generic traits monad + show with default implementation") {
+    fuse(
+      """
+trait Monad:
+  fun unit[B](a: B) -> Self[B];
+
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
+    let f = a => Self::unit(f(a))
+    self.flat_map(f)
+
+trait Show:
+  fun show[A](self: Self[A]) -> str;
+
+type Option[T]:
+  Some(T)
+  None
+
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
 
-impl Show for Option[A]:
-  fun show() -> str
+impl Show for Option:
+  fun show[A](self: Option[A]) -> str
     "Option[T]"
 
 fun main() -> i32
@@ -1172,8 +1238,8 @@ fun main() -> i32
 trait Summary:
   fun summarize() -> str;
 
-trait Show[A]:
-  fun show() -> str;
+trait Show:
+  fun show[A](self: Self[A]) -> str;
 
 fun to_str[T: Summary + Show](s: T) -> str
   s.show()
@@ -1227,23 +1293,23 @@ fun main() -> i32
   test("check do expr") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1270,23 +1336,23 @@ fun main() -> i32
   test("check do expr invalid do expr") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1310,23 +1376,23 @@ fun main() -> i32
   test("check do expr yield expr not found") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1352,23 +1418,23 @@ fun main() -> i32
   test("check do expr missing assign expr expected") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1396,23 +1462,23 @@ fun main() -> i32
   test("check do expr invalid primitive type") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -1440,12 +1506,12 @@ fun main() -> i32
   test("check do expr invalid data type") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
@@ -1456,20 +1522,20 @@ type Either[A, B]:
     Right(A)
     Left(B)
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
 
-impl Monad for Either[A, B]:
+impl Monad for Either:
   fun unit[A](a: A) -> Either[A, A]
     Right[A, A](a)
 
-  fun flat_map[C](self, f: A -> Either[C, B]) -> Either[C, B]
+  fun flat_map[A, B, C](self: Either[A, B], f: A -> Either[C, B]) -> Either[C, B]
     match self:
       Right(v) => f(v)
       Left(l) => Left(l)
@@ -1493,7 +1559,7 @@ fun main() -> i32
         """,
       CheckOutput(
         Some(
-          "expected `[Self::* -> *]: Monad, [A::*], [B::*] => Self[A] -> A -> Self[B] -> Self[B]`, found `[A::*], [B::*], [C::*] => Either[A][B] -> A -> Either[C][B] -> Either[C][B]` for `flat_map`"
+          "trait `Monad` expects kind `* -> *`, but `Either` has kind `* -> * -> *`"
         )
       )
     )
@@ -1502,23 +1568,23 @@ fun main() -> i32
   test("check do expr invalid primitive type in data type") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
 
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
 
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -2001,23 +2067,23 @@ fun main() -> i32
 
   test("check do expr build output") {
     fuse("""
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
-  fun map[B](self, f: A -> B) -> Option[B]
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -2081,23 +2147,23 @@ fun main() -> i32
 
   test("check monad trait flat_map with nested map") {
     fuse("""
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
-  fun map[B](self, f: A -> B) -> Option[B]
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -3177,15 +3243,15 @@ apply1_i32_to_i32 p21 p22 =
   test("build generic trait functor implementation") {
     fuse(
       """
-trait Functor[A]:
-  fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Functor for Option[A]:
-  fun map[B](self, f: A -> B) -> Option[B]
+impl Functor for Option:
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -4187,23 +4253,23 @@ apply2_i32_to_i32 p80 p81 =
   test("build monad trait flat_map with nested map") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
-  fun map[B](self, f: A -> B) -> Option[B]
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -4509,14 +4575,14 @@ impl IO[A]:
     match self:
       MkIO(f) => f(())
 
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
-impl Monad for IO[A]:
-  fun flat_map[B](self, f: A -> IO[B]) -> IO[B]
+impl Monad for IO:
+  fun flat_map[A, B](self: IO[A], f: A -> IO[B]) -> IO[B]
     MkIO(_ => {
       let a = self.exec()
       let b = f(a)
@@ -4854,8 +4920,8 @@ fun main() -> i32
   test("execute trait instance method recursing through itself") {
     fuse(
       """
-trait Monad[A]:
-    fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
+trait Monad:
+    fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
 
 type List[T]:
     Cons(h: T, t: List[T])
@@ -4867,8 +4933,8 @@ impl List[T]:
             Cons(h, t) => Cons(h, t.append(other))
             Nil => other
 
-impl Monad for List[T]:
-    fun flat_map[B](self, f: T -> List[B]) -> List[B]
+impl Monad for List:
+    fun flat_map[T, B](self: List[T], f: T -> List[B]) -> List[B]
         match self:
             Cons(h, t) => f(h).append(t.flat_map(f))
             Nil => Nil[B]
@@ -5530,15 +5596,15 @@ fun main() -> i32
   test("execute generic trait functor implementation") {
     fuse(
       """
-trait Functor[A]:
-  fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 type Option[T]:
   Some(T)
   None
 
-impl Functor for Option[A]:
-  fun map[B](self, f: A -> B) -> Option[B]
+impl Functor for Option:
+  fun map[A, B](self: Option[A], f: A -> B) -> Option[B]
     match self:
       Some(v) => Some(f(v))
       _ => None
@@ -6527,20 +6593,20 @@ fun main() -> i32
   test("execute do expr with option monad") {
     fuse(
       """
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
 type Option[T]:
   Some(T)
   None
 
-impl Monad for Option[A]:
+impl Monad for Option:
   fun unit[A](a: A) -> Option[A]
     Some(a)
-  fun flat_map[B](self, f: A -> Option[B]) -> Option[B]
+  fun flat_map[A, B](self: Option[A], f: A -> Option[B]) -> Option[B]
     match self:
       Some(v) => f(v)
       _ => None
@@ -6609,14 +6675,14 @@ impl IO[A]:
     match self:
       MkIO(f) => f(())
 
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
-impl Monad for IO[A]:
-  fun flat_map[B](self, f: A -> IO[B]) -> IO[B]
+impl Monad for IO:
+  fun flat_map[A, B](self: IO[A], f: A -> IO[B]) -> IO[B]
     MkIO(_ => {
       let a = self.exec()
       let b = f(a)
@@ -6646,14 +6712,14 @@ impl IO[A]:
     match self:
       MkIO(f) => f(())
 
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
-impl Monad for IO[A]:
-  fun flat_map[B](self, f: A -> IO[B]) -> IO[B]
+impl Monad for IO:
+  fun flat_map[A, B](self: IO[A], f: A -> IO[B]) -> IO[B]
     MkIO(_ => {
       let a = self.exec()
       let b = f(a)
@@ -6688,14 +6754,14 @@ impl IO[A]:
     match self:
       MkIO(f) => f(())
 
-trait Monad[A]:
+trait Monad:
   fun unit[A](a: A) -> Self[A];
-  fun flat_map[B](self, f: A -> Self[B]) -> Self[B];
-  fun map[B](self, f: A -> B) -> Self[B]
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
     self.flat_map(a => Self::unit(f(a)))
 
-impl Monad for IO[A]:
-  fun flat_map[B](self, f: A -> IO[B]) -> IO[B]
+impl Monad for IO:
+  fun flat_map[A, B](self: IO[A], f: A -> IO[B]) -> IO[B]
     MkIO(_ => {
       let a = self.exec()
       let b = f(a)
@@ -6867,8 +6933,8 @@ type List[A]:
     Cons(h: A, t: List[A])
     Nil
 
-trait Functor[A]:
-    fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+    fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 impl List[A]:
     fun fold_right[A, B](as: List[A], z: B, f: (A, B) -> B) -> B
@@ -6897,8 +6963,8 @@ impl List[A]:
                 false => t
         })
 
-impl Functor[A] for List[A]:
-    fun map[B](self, f: A -> B) -> List[B]
+impl Functor for List:
+    fun map[A, B](self: List[A], f: A -> B) -> List[B]
         List::fold_right(self, Nil[B], (h, t) => Cons(f(h), t))
 
 fun fmap[A, B, T: Functor](f: A -> B, c: T[A]) -> T[B]

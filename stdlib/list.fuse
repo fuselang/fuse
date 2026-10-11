@@ -29,8 +29,8 @@ impl List[T]:
             Cons(h, t) => Cons(h, t.append(other))
             Nil => other
 
-impl Monad for List[T]:
-    fun flat_map[B](self, f: T -> List[B]) -> List[B]
+impl Monad for List:
+    fun flat_map[T, B](self: List[T], f: T -> List[B]) -> List[B]
         match self:
             Cons(h, t) => f(h).append(t.flat_map(f))
             Nil => Nil[B]

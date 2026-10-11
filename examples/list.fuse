@@ -1,5 +1,5 @@
-trait Functor[A]:
-    fun map[B](self, f: A -> B) -> Self[B];
+trait Functor:
+    fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
 
 impl List[A]:
     fun fold_right[A, B](as: List[A], z: B, f: (A, B) -> B) -> B
@@ -25,8 +25,8 @@ impl List[A]:
                 false => t
         })
 
-impl Functor[A] for List[A]:
-    fun map[B](self, f: A -> B) -> List[B]
+impl Functor for List:
+    fun map[A, B](self: List[A], f: A -> B) -> List[B]
         List::fold_right(self, Nil[B], (h, t) => Cons(f(h), t))
 
 fun fmap[A, B, T: Functor](f: A -> B, c: T[A]) -> T[B]
