@@ -26,6 +26,22 @@ case class NestedPatternNotSupportedDesugarError(info: Info)
 case class DoRequiresYieldExprDesugarError(info: Info) extends DesugarError
 case class DoExpectsAssignmentDesugarError(info: Info) extends DesugarError
 case class MainIONestedDesugarError(info: Info) extends DesugarError
+case class TraitInstanceTypeArgumentsDesugarError(
+    info: Info,
+    traitName: String,
+    typeName: String,
+    params: Seq[String]
+) extends DesugarError
+case class TraitTypeParamsDesugarError(
+    info: Info,
+    traitName: String,
+    params: Seq[String]
+) extends DesugarError
+case class InconsistentSelfArityDesugarError(
+    info: Info,
+    traitName: String,
+    arities: List[Int]
+) extends DesugarError
 
 object DesugarError {
   def format[T](error: DesugarError): StateEither[T] =
@@ -60,6 +76,27 @@ object DesugarError {
       case MainIONestedDesugarError(info) =>
         consoleError(
           "`main` cannot return a nested `IO` type; unwrap to a single `IO[T]`",
+          info
+        )
+      case TraitInstanceTypeArgumentsDesugarError(
+            info,
+            traitName,
+            typeName,
+            params
+          ) =>
+        consoleError(
+          s"type arguments are not allowed on `$typeName` in a trait instance; write `impl $traitName for $typeName:` and annotate `self: $typeName[${params
+              .mkString(", ")}]` in the methods",
+          info
+        )
+      case TraitTypeParamsDesugarError(info, traitName, params) =>
+        consoleError(
+          s"trait `$traitName` cannot take type parameters `[${params.mkString(", ")}]`; declare them on the methods and annotate `self: Self[${params.mkString(", ")}]`",
+          info
+        )
+      case InconsistentSelfArityDesugarError(info, traitName, arities) =>
+        consoleError(
+          s"`Self` is applied to different numbers of type arguments (${arities.mkString(", ")}) in trait `$traitName`",
           info
         )
     })

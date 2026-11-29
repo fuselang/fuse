@@ -34,7 +34,7 @@ object Types {
   case class FUnitType(info: Info) extends FType
   type FTypes = Seq[FType]
 
-  case class FSelfParam(info: Info)
+  case class FSelfParam(info: Info, t: Option[FType])
   case class FParam(info: Info, i: FIdentifier, t: FType)
 
   type FParams = Seq[FParam]
@@ -80,7 +80,7 @@ abstract class Types(fileName: String) extends Identifiers(fileName) {
   def TypeArgs = rule { '[' ~ TypeList.named("types") ~ ']' }
 
   def selfParam = rule {
-    info ~ `self` ~> FSelfParam.apply
+    info ~ `self` ~ (`:` ~ Type.named("type")).? ~> FSelfParam.apply
   }
   def param = rule {
     info ~ identifier ~ `:` ~ Type.named("type") ~> FParam.apply

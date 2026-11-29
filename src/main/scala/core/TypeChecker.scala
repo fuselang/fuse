@@ -1016,9 +1016,22 @@ object TypeChecker {
     (name, b) match {
       case (
             Desugar.TypeInstancePattern(cls, ty),
-            TypeClassInstanceBind(_, _, m2)
+            TypeClassInstanceBind(instCls, instTy, m2)
           ) =>
         for {
+          traitKind <- getTypeClassKind(TypeClass(instTy.info, instCls))
+          instKind <- pureKindOf(instTy)
+          _ <- typeErrorEitherCond(
+            instKind == traitKind,
+            (),
+            TraitInstanceKindMismatchTypeError(
+              instTy.info,
+              instCls,
+              ty,
+              traitKind,
+              instKind
+            )
+          )
           m1 <- EitherT.liftF(getTypeClassMethods(cls))
           v <- difference(m1, m2) match {
             case Nil  => ().pure[StateEither]
