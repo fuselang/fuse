@@ -8225,6 +8225,67 @@ fun main() -> i32
       ExecutableOutput("", 20)
     )
   }
+
+  test("execute trait method specialized late calls function") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+fun helper(x: i32) -> i32
+  x + 100
+
+fun other(x: i32) -> i32
+  x + 200
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+  fun join(self, other: Lst[A]) -> Lst[A]
+    match self:
+      Con(h, t) => Con(h, t.join(other))
+      Nl => other
+
+trait Monad:
+  fun unit[A](a: A) -> Self[A];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
+    self.flat_map(a => Self::unit(f(a)))
+
+impl Monad for Lst:
+  fun flat_map[A, B](self: Lst[A], f: A -> Lst[B]) -> Lst[B]
+    match self:
+      Con(h, t) => f(h).join(t.flat_map(f))
+      Nl => Nl[B]
+
+  fun unit[A](a: A) -> Lst[A]
+    _print(int_to_str(helper(1)))
+    Con(a, Nl)
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  let s = Con("a", Nl)
+  let m = l.map(a => a + 1)
+  m.first(0)
+      """,
+      ExecutableOutput("101101", 2)
+    )
+  }
+
+  test("execute stdlib list map") {
+    fuse(
+      """
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  l.map(a => a + 1).head_or(0)
+      """,
+      ExecutableOutput("", 2, includeStdlib = true)
+    )
+  }
 }
 
 object CompilerTests {

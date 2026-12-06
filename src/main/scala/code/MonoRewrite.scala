@@ -293,9 +293,17 @@ object MonoRewrite {
         ) match {
           case (false, Some(genericBind)) =>
             for {
-              newBind <- buildSpecializedBind(genericBind, inst, 0)
-              _ <- addBinding(newBind.i, newBind.b)
+              builtBind <- buildSpecializedBind(genericBind, inst, 0)
               insertPos = findGenericSpecInsertPos(currentBinds, inst.i)
+              // NOTE: The specialization refers to the binds before it by
+              // their distance from the generic bind it's built from. It's
+              // inserted after that bind, so the distances grow by the
+              // number of binds in between.
+              newBind = currentBinds.indexWhere(_ eq genericBind) match {
+                case -1         => builtBind
+                case genericPos => bindShift(insertPos - genericPos, builtBind)
+              }
+              _ <- addBinding(newBind.i, newBind.b)
               (beforeInsert, afterInsert) = currentBinds.splitAt(insertPos)
               updatedAfter = afterInsert.zipWithIndex.map { case (b, idx) =>
                 shiftBindAfterInsert(b, idx)
