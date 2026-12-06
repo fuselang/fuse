@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/fuselang/fuse/compare/v0.5.1...v0.5.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* build the macOS release on macos-15 ([#25](https://github.com/fuselang/fuse/issues/25)) ([bcb2b47](https://github.com/fuselang/fuse/commit/bcb2b47cd13b7422a9600644c4c7e81f40ea44a5))
+
 ## [0.5.1](https://github.com/fuselang/fuse/compare/v0.5.0...v0.5.1) (2026-12-06)
 
 
