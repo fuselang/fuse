@@ -455,14 +455,13 @@ object MonoRewrite {
         // createMissingGenericSpecs), so ctx-based idx becomes stale at
         // codegen time (ctx grows sequentially through the list). List-based
         // idx stays valid because both phases share the same list. Applied
-        // for Resolved data-constructor insts (specialized constructors
-        // whose fields contain function types), Unresolved regular insts
-        // targeting a TermVar, and BareSpecializedDataConstr synthetic insts for
-        // bare data-constructor references in type-class default match arms.
+        // for insts targeting a TermVar (functions, operators and
+        // specialized constructors), and BareSpecializedDataConstr synthetic
+        // insts for bare data-constructor references in type-class default
+        // match arms.
         listBasedIndex = (
           bind.b.isInstanceOf[TermAbbBind] && (inst.r match {
-            case Resolution.Resolved(_) => isDataConstrName(inst.i)
-            case Resolution.Unresolved  =>
+            case Resolution.Resolved(_) | Resolution.Unresolved =>
               inst.term.isInstanceOf[TermVar]
             case Resolution.BareSpecializedDataConstr => true
             case _                                    => false

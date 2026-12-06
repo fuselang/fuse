@@ -8136,6 +8136,67 @@ fun main() -> i32
     )
   }
 
+  test("execute bounded generic uses operator on trait method result") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun display[T: Show](t: T) -> str
+  t.show() + "!"
+
+fun main() -> i32
+  _print(display(Som(5)))
+  0
+      """,
+      ExecutableOutput("some!")
+    )
+  }
+
+  test("execute partial application passed to trait method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+impl Functor for Lst:
+  fun map[A, B](self: Lst[A], f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.map(f))
+      Nl => Nl[B]
+
+fun add(a: i32, b: i32) -> i32
+  a + b
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  let m = l.map(add(10))
+  m.first(0)
+      """,
+      ExecutableOutput("", 11)
+    )
+  }
+
   test("execute trait default method passes function to trait method") {
     fuse(
       """
