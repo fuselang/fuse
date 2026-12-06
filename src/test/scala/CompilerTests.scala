@@ -8286,6 +8286,55 @@ fun main() -> i32
       ExecutableOutput("", 2, includeStdlib = true)
     )
   }
+
+  test("execute named function passed as argument") {
+    fuse(
+      """
+fun inc(a: i32) -> i32
+  a + 1
+
+fun twice(f: i32 -> i32, a: i32) -> i32
+  f(f(a))
+
+fun main() -> i32
+  twice(inc, 1)
+      """,
+      ExecutableOutput("", 3)
+    )
+  }
+
+  test("execute named function passed to trait method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+impl Functor for Lst:
+  fun map[A, B](self: Lst[A], f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.map(f))
+      Nl => Nl[B]
+
+fun inc(a: i32) -> i32
+  a + 1
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  l.map(inc).first(0)
+      """,
+      ExecutableOutput("", 2)
+    )
+  }
 }
 
 object CompilerTests {

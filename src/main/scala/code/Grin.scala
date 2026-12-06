@@ -1761,15 +1761,22 @@ object Grin {
           prepParameters(BindExpr(s"$p <- $f", p, List(v)))
         )
       case FunctionValue(f, arity, _, tKey) if !isVariablePartialFun(f) =>
-        addTempVariable().flatMap(p =>
-          prepParameters(
+        for {
+          // NOTE: A function passed by its name is applied through the
+          // apply function of its type, like a closure is.
+          typeKey <- tKey.isEmpty match {
+            case true  => functionTypeKey(f)
+            case false => tKey.pure[ContextState]
+          }
+          p <- addTempVariable()
+          result <- prepParameters(
             BindExpr(
               s"$p <- pure (${pTag(arity, f)})",
               p,
-              List(PartialFunValue(f, arity, 0, tKey))
+              List(PartialFunValue(f, arity, 0, typeKey))
             )
           )
-        )
+        } yield result
       case FunctionValue(f, _, _, _) => State.pure(List(), f)
       case c @ ClosureValue(f, arity, freeVars, _, tKey, isFuncFlags) =>
         // Store function-typed captured vars on the heap before embedding in P-tag fields.
@@ -1826,6 +1833,22 @@ object Grin {
         )
       case Value(v) => State.pure(List(), v)
     }
+
+  /** The type key of the top-level function `name`, empty when there is no such
+    * function.
+    */
+  def functionTypeKey(name: String): ContextState[String] =
+    for {
+      idx <- State.inspect { (ctx: Context) => Context.nameToIndex(ctx, name) }
+      binding <- idx.traverse(i =>
+        toContextState(Context.getBinding(UnknownInfo, i))
+      )
+      key <- binding match {
+        case Some(TermAbbBind(_, Some(ty: TypeArrow))) =>
+          resolveTypeConstructors(ty).map(typeToKey(_))
+        case _ => "".pure[ContextState]
+      }
+    } yield key
 
   def getResult(
       expr: Expr
