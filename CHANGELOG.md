@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/fuselang/fuse/compare/v0.4.2...v0.5.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* infer trait Self kind and check instances against it ([#22](https://github.com/fuselang/fuse/issues/22))
+
+### Features
+
+* infer trait Self kind and check instances against it ([#22](https://github.com/fuselang/fuse/issues/22)) ([36348ba](https://github.com/fuselang/fuse/commit/36348ba12f88f29b617daa21f987bd55be9aec65))
+* support partial application (currying) ([#20](https://github.com/fuselang/fuse/issues/20)) ([64fed57](https://github.com/fuselang/fuse/commit/64fed57d1204cb5c590b3d7a07cfe16f5fdc280e))
+
 ## [0.4.2](https://github.com/fuselang/fuse/compare/v0.4.1...v0.4.2) (2026-07-29)
 
 
