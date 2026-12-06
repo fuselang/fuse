@@ -47,7 +47,9 @@ object Instantiations {
   }
 
   /** Find the trait instance whose method set contains `method` for the
-    * concrete type `typeName`, if any.
+    * concrete type `typeName`, if any. An instance that defines the method
+    * itself is preferred to one that gets it from the trait, as it is when the
+    * type of the method is inferred.
     */
   def findMethodTrait(
       typeName: String,
@@ -55,11 +57,21 @@ object Instantiations {
   ): StateEither[Option[TypeClass]] = for {
     typeInstances <- EitherT.liftF(getTypeInstances(typeName))
     matching <- EitherT.liftF(
-      typeInstances.findM(instance =>
+      typeInstances.filterA(instance =>
         getAllTypeClassMethods(instance.name).map(_.exists(_ == method))
       )
     )
-  } yield matching
+    defining <- EitherT.liftF(
+      State.inspect { (ctx: Context) =>
+        matching.find(instance =>
+          nameToIndex(
+            ctx,
+            Desugar.toTypeInstanceMethodID(method, typeName, instance.name)
+          ).isDefined
+        )
+      }
+    )
+  } yield defining.orElse(matching.headOption)
 
   /** Resolve `typeName.method` to a concrete method id. When `traitOpt` is
     * given, prefer a type-specific override and fall back to the trait default.

@@ -8347,6 +8347,35 @@ fun main() -> i32
       ExecutableOutput("", 2, includeStdlib = true)
     )
   }
+
+  test("execute instance method preferred to default method of another trait") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl List[A]:
+  fun fold_right[A, B](as: List[A], z: B, f: (A, B) -> B) -> B
+    match as:
+      Cons(x, xs) => f(x, List::fold_right(xs, z, f))
+      Nil => z
+
+impl Functor for List:
+  fun map[A, B](self: List[A], f: A -> B) -> List[B]
+    _print("functor")
+    List::fold_right(self, Nil[B], (h, t) => Cons(f(h), t))
+
+fun add(a: i32, b: i32) -> i32
+  a + b
+
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  let m = l.map(add(10))
+  m.head_or(0)
+      """,
+      ExecutableOutput("functor", 11, includeStdlib = true)
+    )
+  }
 }
 
 object CompilerTests {
