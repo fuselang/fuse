@@ -47,7 +47,9 @@ object Instantiations {
   }
 
   /** Find the trait instance whose method set contains `method` for the
-    * concrete type `typeName`, if any.
+    * concrete type `typeName`, if any. An instance that defines the method
+    * itself is preferred to one that gets it from the trait, as it is when the
+    * type of the method is inferred.
     */
   def findMethodTrait(
       typeName: String,
@@ -55,11 +57,21 @@ object Instantiations {
   ): StateEither[Option[TypeClass]] = for {
     typeInstances <- EitherT.liftF(getTypeInstances(typeName))
     matching <- EitherT.liftF(
-      typeInstances.findM(instance =>
+      typeInstances.filterA(instance =>
         getAllTypeClassMethods(instance.name).map(_.exists(_ == method))
       )
     )
-  } yield matching
+    defining <- EitherT.liftF(
+      State.inspect { (ctx: Context) =>
+        matching.find(instance =>
+          nameToIndex(
+            ctx,
+            Desugar.toTypeInstanceMethodID(method, typeName, instance.name)
+          ).isDefined
+        )
+      }
+    )
+  } yield defining.orElse(matching.headOption)
 
   /** Resolve `typeName.method` to a concrete method id. When `traitOpt` is
     * given, prefer a type-specific override and fall back to the trait default.
@@ -193,7 +205,7 @@ object Instantiations {
         // is relaxed there. Without the relaxation, multi-arg impl
         // methods would produce a missing specialized bind at GRIN-gen.
         for {
-          (objType, _) <- pureInfer(obj)
+          objType <- inferReceiverType(obj)
           typeName <- EitherT.liftF(getNameFromType(objType))
           traitOpt <- findMethodTrait(typeName, method)
           (methodID, isTraitDefault) <- resolveMethodId(
@@ -216,23 +228,53 @@ object Instantiations {
             case (Some(a), None) if methodIdx.isDefined => a >= 1
             // Trait method: collect when this is the only application, or
             // when the receiver fixes every type parameter of the method.
-            // Otherwise the outer applications collect, and collecting here
-            // too would instantiate the method twice.
+            // A method with one type parameter is otherwise collected by
+            // the outer applications, and collecting here too would
+            // instantiate the method twice.
             case (Some(a), _) =>
               a == 1 || methodType.map(getTypeArrity).contains(tys.length)
             case _ => false
           }
-          result <- arityOk match {
-            case false => acc.pure[StateEither]
-            case true  =>
+          // The type arguments of a method with several type parameters,
+          // one for every parameter and in their order. The receiver
+          // doesn't solve all of them most of the time. The others are left
+          // as existential variables, and are solved in place by the
+          // applications that follow.
+          typeParamTys <- (
+            peeled.length > 1 && methodType
+              .map(getTypeArrity)
+              .contains(peeled.length)
+          ) match {
+            case true =>
+              peeled.traverse(toTypeParamSolution(_)).map(Option(_))
+            case false => Option.empty[List[Type]].pure[StateEither]
+          }
+          result <- (typeParamTys, arityOk) match {
+            case (Some(paramTys), _) =>
+              toSelfType(objType, typeName, traitOpt).map { selfTy =>
+                val finalTys = (isTraitDefault, methodIdx) match {
+                  case (true, _) => selfTy +: paramTys.drop(1)
+                  // The type variable of the receiver stands for the
+                  // instance, it isn't a type argument of the method.
+                  case (false, None) => paramTys.drop(1)
+                  case (false, _)    => paramTys
+                }
+                // The type classes are the ones of the application that
+                // completes the type arguments.
+                val finalCls = arityOk match {
+                  case true  => cls
+                  case false => List()
+                }
+                acc :+ Instantiation(methodID, methodTerm, finalTys, finalCls)
+              }
+            case (None, false) => acc.pure[StateEither]
+            case (None, true)  =>
               for {
                 resolvedTys <- tys.traverse(resolveTypeConstructorsInType(_))
                 selfTy <- toSelfType(objType, typeName, traitOpt)
                 receiverVar = findRootTypeVar(objType).map(_.index)
                 finalTys = (isTraitDefault, methodIdx) match {
-                  case (true, _) => selfTy +: resolvedTys
-                  // The type variable of the receiver stands for the
-                  // instance, it isn't a type argument of the method.
+                  case (true, _)     => selfTy +: resolvedTys
                   case (false, None) =>
                     resolvedTys.filterNot {
                       case TypeVar(_, index, _, _) =>
@@ -247,7 +289,7 @@ object Instantiations {
       case (_: TermApp, methodTerm @ TermMethodProj(_, obj, method), _)
           if tys.nonEmpty =>
         for {
-          (objType, _) <- pureInfer(obj) // type of the object, not the method
+          objType <- inferReceiverType(obj)
           typeName <- EitherT.liftF(getNameFromType(objType))
           traitOpt <- findMethodTrait(typeName, method)
           (methodID, isTraitDefault) <- resolveMethodId(
@@ -293,7 +335,42 @@ object Instantiations {
                 case None      => tys
               }
           }
-        } yield acc :+ Instantiation(methodID, methodTerm, finalTys, cls)
+          // The method projection has collected the type arguments of the
+          // method already. This application solves the ones it left open,
+          // and it doesn't instantiate a trait method again.
+          collected = acc.find(i => i.i == methodID && i.term == methodTerm)
+          isTraitMethod <- EitherT.liftF(
+            State.inspect { (ctx: Context) =>
+              traitOpt.isDefined || nameToIndex(ctx, methodID).isEmpty
+            }
+          )
+          result <- (collected, isTraitMethod) match {
+            case (Some(inst), true) if !hasEVarPlaceholder(inst.tys) =>
+              acc.pure[StateEither]
+            case (Some(inst), _) if hasEVarPlaceholder(inst.tys) =>
+              inst.tys
+                .traverse {
+                  case eV: TypeEVar => toTypeParamSolution(eV)
+                  case ty           => ty.pure[StateEither]
+                }
+                .map(completedTys =>
+                  acc.map {
+                    case i if i == inst =>
+                      Instantiation(
+                        i.i,
+                        i.term,
+                        completedTys,
+                        i.cls ::: cls,
+                        i.r
+                      )
+                    case i => i
+                  }
+                )
+            case _ =>
+              (acc :+ Instantiation(methodID, methodTerm, finalTys, cls))
+                .pure[StateEither]
+          }
+        } yield result
       case (_: TermApp, assocProj @ TermAssocProj(_, ty, method), _)
           if tys.nonEmpty =>
         // Handle static method calls with type solutions
@@ -559,6 +636,31 @@ object Instantiations {
         case false => resolvedTys.takeRight(arity)
       }
   }
+
+  /** The type of the receiver of a method call. The type of a variable bound by
+    * `let` can refer to the context it was inferred in, e.g. the result of
+    * `l.map(f)`, so it's shifted to the current one before its name is looked
+    * up.
+    */
+  def inferReceiverType(obj: Term): StateEither[Type] =
+    pureInfer(obj).flatMap { case (objType, _) =>
+      EitherT.liftF(typeShiftOnContextDiff(objType))
+    }
+
+  /** The solution of the existential variable introduced for a type parameter,
+    * or the variable itself as long as it isn't solved.
+    */
+  def toTypeParamSolution(eV: TypeEVar): StateEither[Type] =
+    TypeChecker.apply(eV).flatMap {
+      case unsolved: TypeEVar =>
+        (TypeEVar(unsolved.info, unsolved.name, List()): Type).pure[StateEither]
+      // NOTE: A solution found while checking a closure refers to the
+      // context of the closure, which is gone by now.
+      case solution =>
+        EitherT
+          .liftF(typeShiftOnContextDiff(solution))
+          .flatMap(resolveTypeConstructorsInType(_))
+    }
 
   /** Type of the trait method a receiver gets from the bounds of its type
     * variable, if the receiver is such a variable.

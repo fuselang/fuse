@@ -293,9 +293,17 @@ object MonoRewrite {
         ) match {
           case (false, Some(genericBind)) =>
             for {
-              newBind <- buildSpecializedBind(genericBind, inst, 0)
-              _ <- addBinding(newBind.i, newBind.b)
+              builtBind <- buildSpecializedBind(genericBind, inst, 0)
               insertPos = findGenericSpecInsertPos(currentBinds, inst.i)
+              // NOTE: The specialization refers to the binds before it by
+              // their distance from the generic bind it's built from. It's
+              // inserted after that bind, so the distances grow by the
+              // number of binds in between.
+              newBind = currentBinds.indexWhere(_ eq genericBind) match {
+                case -1         => builtBind
+                case genericPos => bindShift(insertPos - genericPos, builtBind)
+              }
+              _ <- addBinding(newBind.i, newBind.b)
               (beforeInsert, afterInsert) = currentBinds.splitAt(insertPos)
               updatedAfter = afterInsert.zipWithIndex.map { case (b, idx) =>
                 shiftBindAfterInsert(b, idx)
@@ -455,14 +463,13 @@ object MonoRewrite {
         // createMissingGenericSpecs), so ctx-based idx becomes stale at
         // codegen time (ctx grows sequentially through the list). List-based
         // idx stays valid because both phases share the same list. Applied
-        // for Resolved data-constructor insts (specialized constructors
-        // whose fields contain function types), Unresolved regular insts
-        // targeting a TermVar, and BareSpecializedDataConstr synthetic insts for
-        // bare data-constructor references in type-class default match arms.
+        // for insts targeting a TermVar (functions, operators and
+        // specialized constructors), and BareSpecializedDataConstr synthetic
+        // insts for bare data-constructor references in type-class default
+        // match arms.
         listBasedIndex = (
           bind.b.isInstanceOf[TermAbbBind] && (inst.r match {
-            case Resolution.Resolved(_) => isDataConstrName(inst.i)
-            case Resolution.Unresolved  =>
+            case Resolution.Resolved(_) | Resolution.Unresolved =>
               inst.term.isInstanceOf[TermVar]
             case Resolution.BareSpecializedDataConstr => true
             case _                                    => false

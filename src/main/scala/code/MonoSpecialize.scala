@@ -163,8 +163,15 @@ object MonoSpecialize {
       parentTys: List[Type],
       ctxLength: Int,
       referenceTypeVarIndices: List[Int] = List(),
-      referenceBaseCtxLen: Option[Int] = None
+      referenceBaseCtxLen: Option[Int] = None,
+      typeParams: List[String] = Nil
   ): List[Type] = {
+    // NOTE: A type variable that refers to a type parameter by name is
+    // replaced with the type argument at the position of that parameter.
+    // The indices below are matched with the type arguments by the order
+    // they're found in, which holds only when every type parameter is
+    // mentioned.
+    val namedParentTypes = typeParams.zip(parentTys).toMap
     // One tagged walk over instTys yields both views:
     //   - `instTypeVarPairs`: skips TypeApp constructor positions; used for
     //     the primary ordering.
@@ -185,7 +192,9 @@ object MonoSpecialize {
             case (tvIdx, parentPos) if parentPos < parentTys.length =>
               tvIdx -> parentTys(parentPos)
           }.toMap
-        instTys.map(ty => substituteTypeVarsWithMapping(ty, indexToParentType))
+        instTys.map(ty =>
+          substituteTypeVarsWithMapping(ty, indexToParentType, namedParentTypes)
+        )
       case refIndices =>
         // Primary: map TypeVars that normalize into refIndices (cross-capture-
         // context case — an inner closure nested inside a monadic
@@ -212,7 +221,9 @@ object MonoSpecialize {
                   .flatMap(pos => parentTys.lift(pos).map(rawIdx -> _))
               }
         }.toMap
-        instTys.map(ty => substituteTypeVarsWithMapping(ty, indexToParentType))
+        instTys.map(ty =>
+          substituteTypeVarsWithMapping(ty, indexToParentType, namedParentTypes)
+        )
     }
   }
 
@@ -240,21 +251,24 @@ object MonoSpecialize {
 
   def substituteTypeVarsWithMapping(
       ty: Type,
-      mapping: Map[Int, Type]
+      mapping: Map[Int, Type],
+      named: Map[String, Type] = Map.empty
   ): Type = ty match {
-    case TypeVar(_, idx, _, _) =>
-      mapping.getOrElse(idx.intValue, ty)
+    case TypeVar(_, idx, _, name) =>
+      name
+        .flatMap(named.get)
+        .getOrElse(mapping.getOrElse(idx.intValue, ty))
     case TypeApp(info, t1, t2) =>
       TypeApp(
         info,
-        substituteTypeVarsWithMapping(t1, mapping),
-        substituteTypeVarsWithMapping(t2, mapping)
+        substituteTypeVarsWithMapping(t1, mapping, named),
+        substituteTypeVarsWithMapping(t2, mapping, named)
       )
     case TypeArrow(info, t1, t2) =>
       TypeArrow(
         info,
-        substituteTypeVarsWithMapping(t1, mapping),
-        substituteTypeVarsWithMapping(t2, mapping)
+        substituteTypeVarsWithMapping(t1, mapping, named),
+        substituteTypeVarsWithMapping(t2, mapping, named)
       )
     case _ => ty
   }
@@ -366,7 +380,8 @@ object MonoSpecialize {
             ctx.parentTys,
             ctx.specCtxLength,
             ctx.regularTypeVarIndices,
-            ctx.referenceBaseCtxLen
+            ctx.referenceBaseCtxLen,
+            ctx.typeParams
           )
       }
       ownTypeArity <- methodOwnTypeArity(concreteInstId)
@@ -510,7 +525,8 @@ object MonoSpecialize {
               shiftedInst.tys,
               ctxlen - idx,
               regularTypeVarIndices,
-              baseCtxLen
+              baseCtxLen,
+              typeParamNames(term)
             )
             cInst.copy(tys = specializedTys)
           }

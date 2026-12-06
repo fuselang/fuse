@@ -5168,92 +5168,76 @@ c39 self3640 f''3742 _43 =
  execIOi32' b46
 
 flatmapIOMonadUniti32' self49 f''50 =
- p62 <- store f''50
- p63 <- pure (P1c52 self49 p62)
- MkIO'i32 p63
+ p61 <- store f''50
+ p62 <- pure (P1c52 self49 p61)
+ MkIO'i32 p62
 
 c52 self4953 f''5055 _56 =
  f''505556 <- fetch f''5055
  a57 <-  execIOUnit' self4953
- p59 <-  case f''505556 of
-  (P1c89) ->
-   apply1_unit_to_i32 f''505556 a57
-  (P1c78) ->
-   apply1_str_to_IO_i32 f''505556 a57
-  (P1c70) ->
-   apply1_TypeEVar_to_str f''505556 a57
-  (P1c30 _f''505556_c30_0) ->
-   apply1_IO_to_IO_i32 f''505556 a57
-  (P1c52 _f''505556_c52_0 _f''505556_c52_1) ->
-   apply1_unit_to_i32 f''505556 a57
-  (P1c65 _f''505556_c65_0) ->
-   apply1_unit_to_i32 f''505556 a57
-  (P1c80 _f''505556_c80_0) ->
-   apply1_TypeEVar_to_unit f''505556 a57
-  (P1c39 _f''505556_c39_0 _f''505556_c39_1) ->
-   apply1_unit_to_i32 f''505556 a57
- b60 <-  pure p59
- execIOi32' b60
+ b59 <-  apply1_unit_to_IO_i32 f''505556 a57
+ execIOi32' b59
 
-unitIOMonadi32' a63 =
- p68 <- pure (P1c65 a63)
- MkIO'i32 p68
+unitIOMonadi32' a62 =
+ p67 <- pure (P1c64 a62)
+ MkIO'i32 p67
 
-c65 a6366 _66 =
- pure a6366
+c64 a6265 _65 =
+ pure a6265
 
-grinMain _68 =
- p76 <- pure (P1c70 )
- p77 <- MkIO'str p76
- p106 <- pure (P1c78 )
- program106 <-  flatmapIOMonadstri32' p77 p106
- execIOi32' program106
+grinMain _67 =
+ p75 <- pure (P1c69 )
+ p76 <- MkIO'str p75
+ p105 <- pure (P1c77 )
+ program105 <-  flatmapIOMonadstri32' p76 p105
+ execIOi32' program105
 
-c70 _70 =
+c69 _69 =
  pure #"hi"
 
-c78 s78 =
- p87 <- pure (P1c80 s78)
- p88 <- MkIO'Unit p87
- p95 <- pure (P1c89 )
- mapMonadIOUniti32' p88 p95
+c77 s77 =
+ p86 <- pure (P1c79 s77)
+ p87 <- MkIO'Unit p86
+ p94 <- pure (P1c88 )
+ mapMonadIOUniti32' p87 p94
 
-c80 s7881 _81 =
- _prim_string_print s7881
+c79 s7780 _80 =
+ _prim_string_print s7780
 
-c89 _89 =
+c88 _88 =
  pure 0
 
-apply1_IO_to_IO_i32 p108 p109 =
- case p108 of
-  (P1c30 p110) ->
-   c30 p110 p109
+apply1_TypeEVar_to_str p107 p108 =
+ case p107 of
+  (P1c69) ->
+   c69 p108
 
-apply1_TypeEVar_to_str p111 p112 =
- case p111 of
-  (P1c70) ->
-   c70 p112
+apply1_TypeEVar_to_unit p109 p110 =
+ case p109 of
+  (P1c79 p111) ->
+   c79 p111 p110
 
-apply1_TypeEVar_to_unit p113 p114 =
- case p113 of
-  (P1c80 p115) ->
-   c80 p115 p114
+apply1_str_to_IO_i32 p112 p113 =
+ case p112 of
+  (P1c77) ->
+   c77 p113
 
-apply1_str_to_IO_i32 p116 p117 =
- case p116 of
-  (P1c78) ->
-   c78 p117
+apply1_unit_to_IO_i32 p114 p115 =
+ case p114 of
+  (P1c30 p116) ->
+   c30 p116 p115
 
-apply1_unit_to_i32 p118 p119 =
- case p118 of
-  (P1c39 p120 p121) ->
-   c39 p120 p121 p119
-  (P1c52 p122 p123) ->
-   c52 p122 p123 p119
-  (P1c65 p124) ->
-   c65 p124 p119
-  (P1c89) ->
-   c89 p119""")
+apply1_unit_to_i32 p117 p118 =
+ case p117 of
+  (P1c39 p119 p120) ->
+   c39 p119 p120 p118
+  (P1c52 p121 p122) ->
+   c52 p121 p122 p118
+  (P1c64 p123) ->
+   c64 p123 p118
+  (P1c88) ->
+   c88 p118
+""")
     )
   }
 
@@ -8100,6 +8084,325 @@ fun main() -> i32
   0
       """,
       ExecutableOutput("2")
+    )
+  }
+
+  test("execute trait instance for partially applied type") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Tagged[T, A]:
+  tag: T
+  value: A
+
+impl Functor for Tagged[T]:
+  fun map[A, B](self: Tagged[T, A], f: A -> B) -> Tagged[T, B]
+    Tagged(self.tag, f(self.value))
+
+fun main() -> i32
+  let t = Tagged("x", 5)
+  let u = t.map(a => a + 1)
+  u.value
+      """,
+      ExecutableOutput("", 6)
+    )
+  }
+
+  test("execute trait default method for partially applied type") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+  fun twice[A](self: Self[A], f: A -> A) -> Self[A]
+    self.map(f).map(f)
+
+type Tagged[T, A]:
+  tag: T
+  value: A
+
+impl Functor for Tagged[T]:
+  fun map[A, B](self: Tagged[T, A], f: A -> B) -> Tagged[T, B]
+    Tagged(self.tag, f(self.value))
+
+fun main() -> i32
+  let t = Tagged("x", 5)
+  let u = t.map(a => a + 1)
+  let v = u.twice(a => a * 2)
+  v.value
+      """,
+      ExecutableOutput("", 24)
+    )
+  }
+
+  test("execute bounded generic uses operator on trait method result") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun display[T: Show](t: T) -> str
+  t.show() + "!"
+
+fun main() -> i32
+  _print(display(Som(5)))
+  0
+      """,
+      ExecutableOutput("some!")
+    )
+  }
+
+  test("execute partial application passed to trait method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+impl Functor for Lst:
+  fun map[A, B](self: Lst[A], f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.map(f))
+      Nl => Nl[B]
+
+fun add(a: i32, b: i32) -> i32
+  a + b
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  let m = l.map(add(10))
+  m.first(0)
+      """,
+      ExecutableOutput("", 11)
+    )
+  }
+
+  test("execute trait default method passes function to trait method") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+  fun twice[A](self: Self[A], f: A -> A) -> Self[A]
+    self.map(f).map(f)
+
+type Opt[A]:
+  Som(A)
+  Non
+
+impl Functor for Opt:
+  fun map[A, B](self: Opt[A], f: A -> B) -> Opt[B]
+    match self:
+      Som(v) => Som(f(v))
+      Non => Non
+
+fun main() -> i32
+  let t = Som(5)
+  let v = t.twice(a => a * 2)
+  match v:
+    Som(x) => x
+    Non => 0
+      """,
+      ExecutableOutput("", 20)
+    )
+  }
+
+  test("execute trait method specialized late calls function") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+fun helper(x: i32) -> i32
+  x + 100
+
+fun other(x: i32) -> i32
+  x + 200
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+  fun join(self, other: Lst[A]) -> Lst[A]
+    match self:
+      Con(h, t) => Con(h, t.join(other))
+      Nl => other
+
+trait Monad:
+  fun unit[A](a: A) -> Self[A];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B]
+    self.flat_map(a => Self::unit(f(a)))
+
+impl Monad for Lst:
+  fun flat_map[A, B](self: Lst[A], f: A -> Lst[B]) -> Lst[B]
+    match self:
+      Con(h, t) => f(h).join(t.flat_map(f))
+      Nl => Nl[B]
+
+  fun unit[A](a: A) -> Lst[A]
+    _print(int_to_str(helper(1)))
+    Con(a, Nl)
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  let s = Con("a", Nl)
+  let m = l.map(a => a + 1)
+  m.first(0)
+      """,
+      ExecutableOutput("101101", 2)
+    )
+  }
+
+  test("execute stdlib list map") {
+    fuse(
+      """
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  l.map(a => a + 1).head_or(0)
+      """,
+      ExecutableOutput("", 2, includeStdlib = true)
+    )
+  }
+
+  test("execute named function passed as argument") {
+    fuse(
+      """
+fun inc(a: i32) -> i32
+  a + 1
+
+fun twice(f: i32 -> i32, a: i32) -> i32
+  f(f(a))
+
+fun main() -> i32
+  twice(inc, 1)
+      """,
+      ExecutableOutput("", 3)
+    )
+  }
+
+  test("execute named function passed to trait method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+impl Functor for Lst:
+  fun map[A, B](self: Lst[A], f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.map(f))
+      Nl => Nl[B]
+
+fun inc(a: i32) -> i32
+  a + 1
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  l.map(inc).first(0)
+      """,
+      ExecutableOutput("", 2)
+    )
+  }
+
+  test("execute method on let bound result of trait method") {
+    fuse(
+      """
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  let m = l.map(a => a + 1)
+  m.length()
+      """,
+      ExecutableOutput("", 2, includeStdlib = true)
+    )
+  }
+
+  test("execute instance method preferred to default method of another trait") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+impl List[A]:
+  fun fold_right[A, B](as: List[A], z: B, f: (A, B) -> B) -> B
+    match as:
+      Cons(x, xs) => f(x, List::fold_right(xs, z, f))
+      Nil => z
+
+impl Functor for List:
+  fun map[A, B](self: List[A], f: A -> B) -> List[B]
+    _print("functor")
+    List::fold_right(self, Nil[B], (h, t) => Cons(f(h), t))
+
+fun add(a: i32, b: i32) -> i32
+  a + b
+
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  let m = l.map(add(10))
+  m.head_or(0)
+      """,
+      ExecutableOutput("functor", 11, includeStdlib = true)
+    )
+  }
+
+  test("execute named function passed to generic method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+  fun each[B](self, f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.each(f))
+      Nl => Nl[B]
+
+fun inc(a: i32) -> i32
+  a + 1
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  l.each(inc).first(0)
+      """,
+      ExecutableOutput("", 2)
     )
   }
 }
