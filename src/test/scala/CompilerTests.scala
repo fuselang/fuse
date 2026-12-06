@@ -8429,6 +8429,70 @@ fun main() -> i32
       ExecutableOutput("Got box!")
     )
   }
+
+  test("execute constructor gets type parameter from return type") {
+    fuse(
+      """
+type Result[E, A]:
+  Err(E)
+  Ok(A)
+
+fun fail(e: str) -> Result[str, i32]
+  Err(e)
+
+fun succeed(a: i32) -> Result[str, i32]
+  let b = a + 1
+  Ok(b)
+
+fun show(r: Result[str, i32]) -> str
+  match r:
+    Err(e) => e
+    Ok(a) => int_to_str(a)
+
+fun main() -> i32
+  _print(show(succeed(1)))
+  _print(show(fail("no")))
+  0
+      """,
+      ExecutableOutput("2no")
+    )
+  }
+
+  test("execute trait instance for sum type with two type parameters") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Result[E, A]:
+  Err(E)
+  Ok(A)
+
+impl Functor for Result[E]:
+  fun map[A, B](self: Result[E, A], f: A -> B) -> Result[E, B]
+    match self:
+      Err(e) => Err(e)
+      Ok(a) => Ok(f(a))
+
+fun fail(e: str) -> Result[str, i32]
+  Err(e)
+
+fun succeed(a: i32) -> Result[str, i32]
+  Ok(a)
+
+fun show(r: Result[str, i32]) -> str
+  match r:
+    Err(e) => e
+    Ok(a) => int_to_str(a)
+
+fun main() -> i32
+  _print(show(succeed(2).map(a => a * 10)))
+  _print(show(fail("no").map(a => a * 10)))
+  0
+      """,
+      ExecutableOutput("20no")
+    )
+  }
 }
 
 object CompilerTests {

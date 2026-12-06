@@ -251,7 +251,18 @@ object TypeChecker {
           _ <- EitherT.liftF(
             Context.addBinding(variable, VarBind(variableType))
           )
-          (exprType, insts) <- pureInfer(expr)
+          (inferredType, inferredInsts) <- pureInfer(expr)
+          // NOTE: A constructor that doesn't mention every type parameter
+          // of its type, e.g. `Err(e)` of `Result[E, A]`, leaves the others
+          // open. They're solved by the return type, when the result is
+          // checked against it.
+          (exprType, insts) <- (
+            returnType,
+            containsUnsolvedEVar(inferredType)
+          ) match {
+            case (Some(ty), true) => pureCheckResult(expr, ty).map((ty, _))
+            case _ => (inferredType, inferredInsts).pure[StateEither]
+          }
           shiftedExprType <- EitherT.liftF(typeShiftOnContextDiff(exprType))
           _ <- returnType match {
             case Some(ty) =>
@@ -1255,6 +1266,66 @@ object TypeChecker {
           }
         } yield (insts, solutions)
     }
+
+  /** Checks the result of `exp` against `tpe`, see `checkResult`. The context
+    * is left as it was found.
+    */
+  def pureCheckResult(exp: Term, tpe: Type)(implicit
+      checking: Boolean = true
+  ): StateEither[List[Instantiation]] = {
+    val body = for {
+      insts <- checkResult(exp, tpe)
+      appliedInsts <- insts.traverse(applyInst(_)(shift = false))
+    } yield appliedInsts
+    for {
+      m <- EitherT.liftF(addMark("p"))
+      result <- EitherT(body.value.flatMap(r => peel(m).map(_ => r)))
+    } yield result
+  }
+
+  /** Checks that the result of `exp` has the type `tpe`: every branch of a
+    * match and the body of a let are checked against it, any other term is
+    * checked as a whole. Existential variables that the term leaves open are
+    * solved by `tpe` that way, where inferring the type of the term first would
+    * lose them at the end of the branch.
+    */
+  def checkResult(exp: Term, tpe: Type)(implicit
+      checking: Boolean = true
+  ): StateEither[List[Instantiation]] = exp match {
+    case TermMatch(_, exprTerm, cases) =>
+      for {
+        (exprType, exprInsts) <- pureInfer(exprTerm)
+        caseInsts <- cases.foldRight(
+          List[Instantiation]().pure[StateEither]
+        ) { case ((pattern, term), acc) =>
+          for {
+            accInsts <- acc
+            mark <- EitherT.liftF(addMark("m"))
+            appExprType <- exprType match {
+              case TypeEVar(_, _, _) => apply(exprType)(shift = false)
+              case _                 => exprType.pure[StateEither]
+            }
+            (patternType, variables, patternInsts) <- inferPattern(
+              pattern,
+              appExprType
+            )(checking)
+            termInsts <- checkResult(term, typeShift(variables.length, tpe))
+            _ <- patternType
+              .map(subtype(appExprType, _))
+              .getOrElse(EitherT.pure[ContextState, Error](()))
+            appliedInsts <- termInsts.traverse(applyInst(_)(shift = false))
+            _ <- EitherT.liftF(peel(mark))
+          } yield accInsts ::: patternInsts ::: appliedInsts
+        }
+      } yield exprInsts ::: caseInsts
+    case TermLet(_, variable, t1, t2) =>
+      for {
+        (tyT1, insts1) <- infer(t1)
+        _ <- EitherT.liftF(addBinding(variable, VarBind(tyT1)))
+        insts2 <- checkResult(t2, typeShift(1, tpe))
+      } yield insts1 ::: insts2
+    case _ => check(exp, tpe).map(_._1)
+  }
 
   /** Applies `ctx` to `inst` (substituting existential vars for their solutions
     * for instantation types).
