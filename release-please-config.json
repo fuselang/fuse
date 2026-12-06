@@ -1,5 +1,6 @@
 {
   "release-type": "simple",
+  "bump-minor-pre-major": true,
   "packages": {
     ".": {
       "extra-files": ["build.sbt", "src/main/scala/Fuse.scala"]

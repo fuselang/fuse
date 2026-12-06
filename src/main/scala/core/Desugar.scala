@@ -110,9 +110,21 @@ object Desugar {
           sig.r
         )
       functions.toList
-        .traverse(f => bind(FFuncDecl(modifySignature(f.sig), f.exprs)))
+        .traverse(f =>
+          checkSelfType(f.sig, typeIdentifier.value)
+            .flatMap(_ => bind(FFuncDecl(modifySignature(f.sig), f.exprs)))
+        )
         .map(_.flatten)
-    case FTraitDecl(info, traitIdentifier, typeParams, functions) =>
+    case FTraitDecl(info, traitIdentifier, Some(typeParams), _)
+        if typeParams.nonEmpty =>
+      DesugarError.format(
+        TraitTypeParamsDesugarError(
+          info,
+          traitIdentifier.value,
+          typeParams.map(_.i.value)
+        )
+      )
+    case FTraitDecl(info, traitIdentifier, _, functions) =>
       // NOTE: Add a type paramater that has a type bound for the trait.
       val selfTypeParam = FTypeParam(
         info,
@@ -121,7 +133,7 @@ object Desugar {
       )
       val modifySignature = (sig: FMethodSig) =>
         val (typ, p) =
-          toParamsWithSelf(sig.p, FIdentifier(SelfTypeName), typeParams, sig.tp)
+          toParamsWithSelf(sig.p, FIdentifier(SelfTypeName), None, sig.tp)
         FFuncSig(
           sig.info,
           FIdentifier(toMethodID(sig.i.value, traitIdentifier.value)),
@@ -130,15 +142,18 @@ object Desugar {
           sig.r
         )
       val typeClass = TypeClass(info, traitIdentifier.value)
+      val sigs = functions.map(_.fold(_.sig, identity))
       for {
-        bt <- bindTypeClass(traitIdentifier.value, typeParams)
+        _ <- sigs.toList.traverse(checkSelfType(_, SelfTypeName))
+        selfKind <- inferSelfKind(info, traitIdentifier.value, sigs)
+        bt <- bindTypeClass(traitIdentifier.value, selfKind)
         bf <- functions.toList
           .traverse {
             case Left(f)  => bind(FFuncDecl(modifySignature(f.sig), f.exprs))
             case Right(s) =>
               val ms = modifySignature(s)
               for {
-                m <- Context.runE(toClassMethod(ms, typeParams, typeClass))
+                m <- Context.runE(toClassMethod(ms, selfKind, typeClass))
                 ta <- bindTermAbb(ms.i.value, m)
               } yield List(ta)
           }
@@ -147,11 +162,31 @@ object Desugar {
     case FTraitInstance(
           info,
           traitIdentifier,
+          Some(traitParams),
+          typeIdentifier,
+          _,
+          _
+        ) if traitParams.nonEmpty =>
+      DesugarError.format(
+        TraitInstanceTraitParamsDesugarError(
+          info,
+          traitIdentifier.value,
+          typeIdentifier.value,
+          traitParams.map(_.i.value)
+        )
+      )
+    case FTraitInstance(
+          info,
+          traitIdentifier,
           _,
           typeIdentifier,
           typeParams,
           methods
         ) =>
+      // NOTE: The instance head is a type constructor applied to distinct
+      // type variables. The variables are in scope of every method of the
+      // instance, so they lead the type parameters of each method.
+      val headParams = typeParams.toSeq.flatten
       val modifySignature = (sig: FMethodSig) =>
         val (typ, p) =
           toParamsWithSelf(sig.p, typeIdentifier, typeParams, sig.tp)
@@ -164,17 +199,22 @@ object Desugar {
               traitIdentifier.value
             )
           ),
-          typ,
+          prependTypeParams(headParams, typ),
           p,
           sig.r
         )
       for {
+        _ <- checkInstanceHead(info, typeIdentifier.value, headParams)
+        _ <- methods.toList.traverse(f =>
+          checkSelfType(f.sig, typeIdentifier.value)
+        )
         ty <- toType(FSimpleType(info, typeIdentifier))
         typeClassInstanceBind <- bindTypeClassInstance(
           traitIdentifier.value,
           typeIdentifier.value,
           ty,
-          methods.map(_.sig.i.value).toList
+          methods.map(_.sig.i.value).toList,
+          headParams.map(_.i.value).toList
         )
         methodBinds <- methods.toList
           .traverse(f => bind(FFuncDecl(modifySignature(f.sig), f.exprs)))
@@ -183,6 +223,32 @@ object Desugar {
     case _ =>
       DesugarError.format(DeclarationNotSupportedDesugarError(d.info))
   }
+
+  def checkInstanceHead(
+      info: Info,
+      typeName: String,
+      params: Seq[FTypeParam]
+  ): StateEither[Unit] =
+    (params.find(_.bounds.exists(_.nonEmpty)), params.map(_.i.value)) match {
+      case (Some(p), _) =>
+        DesugarError.format(
+          InstanceTypeVarBoundDesugarError(p.info, typeName, p.i.value)
+        )
+      case (_, names) if names.distinct.length != names.length =>
+        DesugarError.format(
+          RepeatedInstanceTypeVarsDesugarError(info, typeName, names)
+        )
+      case _ => ().pure[StateEither]
+    }
+
+  def checkSelfType(sig: FMethodSig, typeName: String): StateEither[Unit] =
+    sig.p.flatMap(_.self).flatMap(_.t) match {
+      case Some(FSimpleType(_, FIdentifier(i), _)) if i == typeName =>
+        ().pure[StateEither]
+      case Some(t) =>
+        DesugarError.format(SelfTypeMismatchDesugarError(t.info, typeName, t))
+      case None => ().pure[StateEither]
+    }
 
   def rewriteMainIOReturn(
       i: String,
@@ -229,19 +295,20 @@ object Desugar {
   def bindTermAbb(i: String, t: Term): StateEither[Bind] =
     EitherT.liftF(Context.addName(i).map(Bind(_, TermAbbBind(t))))
 
-  def bindTypeClass(i: String, tp: Option[Seq[FTypeParam]]): StateEither[Bind] =
-    EitherT.liftF(Context.addName(i).map(Bind(_, TypeClassBind(toKind(tp)))))
+  def bindTypeClass(i: String, k: Kind): StateEither[Bind] =
+    EitherT.liftF(Context.addName(i).map(Bind(_, TypeClassBind(k))))
 
   def bindTypeClassInstance(
       typeClass: String,
       typeName: String,
       ty: Type,
-      methods: List[String]
+      methods: List[String],
+      params: List[String]
   ): StateEither[Bind] =
     EitherT.liftF(
       Context
         .addName(toTypeInstanceBindID(typeClass, typeName))
-        .map(Bind(_, TypeClassInstanceBind(typeClass, ty, methods)))
+        .map(Bind(_, TypeClassInstanceBind(typeClass, ty, methods, params)))
     )
 
   // # Bind # region_end
@@ -600,9 +667,52 @@ object Desugar {
       TermClosure(varInfo, varName, None, t2)
     )
 
+  def inferSelfKind(
+      info: Info,
+      traitName: String,
+      sigs: Seq[FMethodSig]
+  ): StateEither[Kind] =
+    // NOTE: A bare `self` has the type `Self`, so it only fits a trait
+    // whose `Self` is never applied to type arguments.
+    val bareSelf = sigs.flatMap(_.p.flatMap(_.self)).collectFirst {
+      case FSelfParam(selfInfo, None) => selfInfo
+    }
+    (sigs.flatMap(methodSelfArities).distinct.toList, bareSelf) match {
+      case (Nil, _)                    => (KindStar: Kind).pure
+      case (arity :: Nil, None)        => arityToKind(arity).pure
+      case (0 :: Nil, Some(_))         => (KindStar: Kind).pure
+      case (arity :: Nil, Some(sInfo)) =>
+        DesugarError.format(BareSelfArityDesugarError(sInfo, traitName, arity))
+      case (arities, _) =>
+        DesugarError.format(
+          InconsistentSelfArityDesugarError(info, traitName, arities)
+        )
+    }
+
+  def methodSelfArities(sig: FMethodSig): Seq[Int] =
+    val selfArity =
+      sig.p.flatMap(_.self).flatMap(_.t).toSeq.flatMap(typeSelfArities)
+    val paramArities = sig.p
+      .flatMap(_.params)
+      .toSeq
+      .flatten
+      .flatMap(p => typeSelfArities(p.t))
+    selfArity ++ paramArities ++ typeSelfArities(sig.r)
+
+  def typeSelfArities(t: FType): Seq[Int] = t match {
+    case FSimpleType(_, FIdentifier(SelfTypeName), args) =>
+      args.map(_.length).getOrElse(0) +: args.toSeq.flatten.flatMap(
+        typeSelfArities
+      )
+    case FSimpleType(_, _, args) => args.toSeq.flatten.flatMap(typeSelfArities)
+    case FFuncType(_, i, o) => i.flatMap(typeSelfArities) ++ typeSelfArities(o)
+    case FTupleType(_, ts)  => ts.flatMap(typeSelfArities)
+    case _                  => Seq()
+  }
+
   def toClassMethod(
       sig: FFuncSig,
-      traitTypeParams: Option[Seq[FTypeParam]],
+      selfKind: Kind,
       cls: TypeClass
   ): StateEither[Term] = for {
     typeParams <- sig.tp.getOrElse(Seq()).traverse { v =>
@@ -620,10 +730,8 @@ object Desugar {
     paramTypes = sig.p.map(_.map(_.t)).getOrElse(Seq())
     funcType <- toType(FFuncType(sig.info, paramTypes, sig.r))
     methodType = typeParams.foldRight(funcType)((p, acc) =>
-      // NOTE: In case of Self type parameter we gotta compute its kind
-      // based on the type parameters provided for the trait.
       val kind = p._2 match {
-        case SelfTypeName => toKind(traitTypeParams)
+        case SelfTypeName => selfKind
         case _            => KindStar
       }
       TypeAll(p._1, p._2, kind, p._3, acc)
@@ -637,31 +745,68 @@ object Desugar {
       functionTypeParams: FTypeParamClause
   ): Tuple2[FTypeParamClause, Option[FParams]] = {
     params match {
-      case Some(FParamsWithSelf(Some(FSelfParam(info)), args)) =>
+      case Some(FParamsWithSelf(Some(FSelfParam(info, Some(t))), args)) =>
+        // NOTE: Only the type parameters of the `impl` that the parameters
+        // refer to are added, otherwise a parameter that isn't used could
+        // never be inferred at a call site.
+        val combinedParams =
+          FParam(info, FIdentifier(SelfIdentifier), t) +: args.toSeq.flatten
+        val referenced = combinedParams.flatMap(p => typeRefs(p.t)).toSet
+        val usedSelfTypeParams = selfTypeParams.toSeq.flatten
+          .filter(tp => referenced.contains(tp.i.value))
+        (
+          prependTypeParams(usedSelfTypeParams, functionTypeParams),
+          Some(combinedParams)
+        )
+      case Some(FParamsWithSelf(Some(FSelfParam(info, None)), args)) =>
         val selfParam = FParam(
           info,
           FIdentifier(SelfIdentifier),
           FSimpleType(
             info,
             selfTypeIdentifier,
-            Some(
-              selfTypeParams
-                .getOrElse(Seq())
-                .map(tp => FSimpleType(info, FIdentifier(tp.i.value)))
+            selfTypeParams.map(
+              _.map(tp => FSimpleType(info, FIdentifier(tp.i.value)))
             )
           )
         )
-        val selfParamNames = selfTypeParams.toSeq.flatten.map(_.i.value).toSet
-        val dedupedFunctionTypeParams = functionTypeParams.toSeq.flatten
-          .filterNot(tp => selfParamNames.contains(tp.i.value))
-        val typeParams =
-          selfTypeParams.toSeq.flatten ++ dedupedFunctionTypeParams
+        val typeParams = Some(
+          prependTypeParams(
+            selfTypeParams.toSeq.flatten,
+            functionTypeParams
+          ).toSeq.flatten
+        )
         val combinedParams = selfParam +: args.toSeq.flatten
-        (Some(typeParams), Some(combinedParams))
+        (typeParams, Some(combinedParams))
       case Some(FParamsWithSelf(None, Some(params))) =>
         (functionTypeParams, Some(params))
       case _ => (functionTypeParams, None)
     }
+  }
+
+  /** Puts the `prefix` type parameters in front of the `typeParams`, leaving
+    * out the ones that are declared again with the same name.
+    */
+  def prependTypeParams(
+      prefix: Seq[FTypeParam],
+      typeParams: FTypeParamClause
+  ): FTypeParamClause = prefix.isEmpty match {
+    case true  => typeParams
+    case false =>
+      val names = prefix.map(_.i.value).toSet
+      Some(
+        prefix ++ typeParams.toSeq.flatten
+          .filterNot(tp => names.contains(tp.i.value))
+      )
+  }
+
+  /** Collects the names of the types a type refers to. */
+  def typeRefs(t: FType): Set[String] = t match {
+    case FSimpleType(_, id, args) =>
+      Set(id.value) ++ args.toList.flatten.flatMap(typeRefs)
+    case FTupleType(_, ts)      => ts.flatMap(typeRefs).toSet
+    case FFuncType(_, ins, out) => (ins :+ out).flatMap(typeRefs).toSet
+    case FUnitType(_)           => Set.empty
   }
 
   def toTermVar(info: Info, i: String): ContextState[Option[Term]] =
@@ -960,8 +1105,11 @@ object Desugar {
   }
 
   def toKind(tp: Option[Seq[FTypeParam]]) =
+    arityToKind(tp.map(_.length).getOrElse(0))
+
+  def arityToKind(arity: Int): Kind =
     List
-      .fill(tp.map(_.length).getOrElse(0) + 1)(KindStar: Kind)
+      .fill(arity + 1)(KindStar: Kind)
       .reduceRight(KindArrow(_, _))
 
   def toCtxIndex(ctx: Context, i: String): Option[Int] =

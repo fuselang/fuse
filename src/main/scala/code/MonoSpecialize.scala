@@ -37,7 +37,8 @@ object MonoSpecialize {
       deferredDataConstrSpecializations: Map[Instantiation, List[Type]],
       originalBindName: String,
       allBindNames: Set[String] = Set.empty,
-      referenceBaseCtxLen: Option[Int] = None
+      referenceBaseCtxLen: Option[Int] = None,
+      typeParams: List[String] = Nil
   )
 
   case class DataConstrContext(
@@ -296,19 +297,21 @@ object MonoSpecialize {
   }
 
   /** Resolve an abstract method ID containing "Self" to its concrete
-    * counterpart.
+    * counterpart. Returns it with the parent type the method is resolved for,
+    * i.e. the instance type applied to its type arguments.
     */
   def resolveAbstractMethodId(
       instId: String,
       parentTys: List[Type],
-      allBindNames: Set[String]
-  ): ContextState[String] =
+      allBindNames: Set[String],
+      typeParams: List[String]
+  ): ContextState[(String, Option[Type])] = {
+    val methodPrefix =
+      instId.takeWhile(_ != BindTypeSeparatorChar) + BindTypeSeparator
     instId.contains(SelfTypeName) match {
       case true =>
-        val methodPrefix =
-          instId.takeWhile(_ != BindTypeSeparatorChar) + BindTypeSeparator
         parentTys.headOption match {
-          case None         => instId.pure[ContextState]
+          case None         => (instId, Option.empty[Type]).pure[ContextState]
           case Some(selfTy) =>
             for {
               selfTypeName <- getNameFromType(selfTy)
@@ -318,43 +321,40 @@ object MonoSpecialize {
                   s"${BindTypeSeparator}$selfTypeName${BindTypeSeparator}"
                 )
               )
-              .getOrElse(instId)
+              .map((_, Option(selfTy)))
+              .getOrElse((instId, None))
         }
       case false =>
-        val methodPrefix =
-          instId.takeWhile(_ != BindTypeSeparatorChar) + BindTypeSeparator
-        val isKnownBase =
-          allBindNames.exists(n =>
-            n == instId || n.startsWith(instId + BindTypeSeparator)
-          )
-        isKnownBase match {
-          case true  => instId.pure[ContextState]
-          case false =>
-            parentTys.foldLeftM(instId: String) { (currentId, parentTy) =>
-              (currentId == instId) match {
-                case false => currentId.pure[ContextState]
-                case true  =>
-                  for {
-                    tyName <- getNameFromType(parentTy)
-                  } yield allBindNames
-                    .find(n =>
-                      n.startsWith(methodPrefix + tyName + BindTypeSeparator)
-                    )
-                    .getOrElse(currentId)
-              }
-            }
+        // NOTE: A method called on a receiver whose type is a bounded type
+        // parameter is named after that parameter, e.g. `!show#T`. The type
+        // the parameter is specialized with is the one the method is
+        // resolved for, whatever the other type arguments are.
+        val receiverTy = typeParams.zip(parentTys).collectFirst {
+          case (name, ty) if instId == methodPrefix + name => ty
+        }
+        receiverTy match {
+          case None         => (instId, Option.empty[Type]).pure[ContextState]
+          case Some(selfTy) =>
+            for {
+              tyName <- getNameFromType(selfTy)
+            } yield allBindNames
+              .find(_.startsWith(methodPrefix + tyName + BindTypeSeparator))
+              .map((_, Option(selfTy)))
+              .getOrElse((instId, None))
         }
     }
+  }
 
   def resolveInstSpecialization(
       inst: Instantiation,
       ctx: SpecializationContext
   ): ContextState[Instantiation] =
     for {
-      concreteInstId <- resolveAbstractMethodId(
+      (concreteInstId, instanceTy) <- resolveAbstractMethodId(
         inst.i,
         ctx.parentTys,
-        ctx.allBindNames
+        ctx.allBindNames,
+        ctx.typeParams
       )
       specializedTys = (inst.r, inst.i == ctx.originalBindName) match {
         case (Resolution.DeferredDataConstr, _) =>
@@ -369,17 +369,22 @@ object MonoSpecialize {
             ctx.referenceBaseCtxLen
           )
       }
-      trimmedTys = (
-        concreteInstId != inst.i,
-        inst.i.contains(SelfTypeName)
-      ) match {
-        case (false, _)   => specializedTys
-        case (true, true) =>
-          ctx.parentTys.headOption match {
-            case Some(selfTy) => specializedTys.filterNot(_ == selfTy)
-            case None         => specializedTys
-          }
-        case (true, false) => specializedTys
+      ownTypeArity <- methodOwnTypeArity(concreteInstId)
+      // NOTE: The instance method takes the type arguments of the instance
+      // type first, e.g. `show` of `impl Show for Option[T]` resolved for
+      // `Option[i32]` is specialized for `i32`. The instance type itself
+      // isn't one of its type parameters, but it's collected with them when
+      // a nested call is solved for it. It's dropped only as long as there
+      // are more types than the method has type parameters of its own, as
+      // one of those can be the instance type too.
+      trimmedTys = (concreteInstId != inst.i, instanceTy) match {
+        case (true, Some(ty)) =>
+          val surplus = ownTypeArity
+            .map(specializedTys.length - _)
+            .getOrElse(specializedTys.length)
+          Instantiations.typeArgs(ty) ++
+            dropSurplus(specializedTys, ty, surplus)
+        case _ => specializedTys
       }
       resolvedCls = (concreteInstId != inst.i) match {
         case true  => List()
@@ -432,6 +437,32 @@ object MonoSpecialize {
       }
       Instantiation(concreteInstId, actualTerm, trimmedTys, resolvedCls, newR)
     }
+
+  /** Number of type parameters a trait method declares itself, i.e. without
+    * `Self`, for the instance method `instId` that implements it.
+    */
+  def methodOwnTypeArity(instId: String): ContextState[Option[Int]] =
+    instId match {
+      case Desugar.TypeInstanceMethodPattern(method, _, cls) =>
+        for {
+          idx <- State.inspect { (c: Context) =>
+            nameToIndex(c, Desugar.toMethodID(method, cls))
+          }
+          ty <- idx.flatTraverse(i =>
+            toContextStateOption(getType(UnknownInfo, i))
+          )
+        } yield ty.map(Instantiations.getTypeArrity(_) - 1)
+      case _ => Option.empty[Int].pure[ContextState]
+    }
+
+  /** Drops the first `n` types equal to `ty`. */
+  def dropSurplus(tys: List[Type], ty: Type, n: Int): List[Type] =
+    tys
+      .foldLeft((List.empty[Type], n)) {
+        case ((acc, left), t) if left > 0 && t == ty => (acc, left - 1)
+        case ((acc, left), t)                        => (acc :+ t, left)
+      }
+      ._1
 
   /** Build a specialized bind for one instantiation of a generic function.
     * Creates the specialized term, resolves all nested instantiations, and
@@ -530,11 +561,19 @@ object MonoSpecialize {
             deferredDataConstrSpecializations,
             bind.i,
             allBindNames,
-            baseCtxLen
+            baseCtxLen,
+            typeParamNames(term)
           )
-          insts <- bind.insts.traverse(i =>
-            resolveInstSpecialization(i, specCtx)
+          resolvedInsts <- bind.insts.traverse(i =>
+            resolveInstSpecialization(i, specCtx).map((i, _))
           )
+          // NOTE: A method resolved to an instance method that takes no type
+          // arguments has nothing to specialize, it's found by the type of
+          // its receiver when generating the code.
+          insts = resolvedInsts.collect {
+            case (i, resolved) if i.tys.nonEmpty || resolved.tys.nonEmpty =>
+              resolved
+          }
           syntheticDataConstrInsts <- synthesizeBareDataConstrInsts(
             specializedTerm,
             insts,
@@ -554,6 +593,12 @@ object MonoSpecialize {
           s"can't build specialized binding ${inst.i}"
         )
     }
+
+  /** Names of the type parameters of a generic term, outermost first. */
+  def typeParamNames(term: Term): List[String] = term match {
+    case TermTAbs(_, name, _, body) => name :: typeParamNames(body)
+    case _                          => Nil
+  }
 
   /** Rename the recursion-combinator parameter inside the specialized term so
     * its self-references resolve to the specialized name at GRIN codegen time.

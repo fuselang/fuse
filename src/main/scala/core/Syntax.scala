@@ -240,10 +240,13 @@ object Bindings {
   case class TypeAbbBind(t: Type, k: Option[Kind] = None) extends Binding
   case class TermAbbBind(t: Term, ty: Option[Type] = None) extends Binding
   case class TypeClassBind(k: Kind) extends Binding
+  // NOTE: The instance is declared for the type constructor `ty` applied to
+  // the type variables `params`, e.g. `Option[T]` has `params = List("T")`.
   case class TypeClassInstanceBind(
       cls: String,
       ty: Type,
-      methods: List[String]
+      methods: List[String],
+      params: List[String] = Nil
   ) extends Binding
 
   // contexts (Γ,∆,Θ): · | Γ,α | Γ,x:A | Γ,â | Γ,â = τ | Γ,▶â

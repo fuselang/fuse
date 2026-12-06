@@ -6,8 +6,8 @@ impl IO[A]:
     match self:
       MkIO(f) => f(())
 
-impl Monad for IO[A]:
-  fun flat_map[B](self, f: A -> IO[B]) -> IO[B]
+impl Monad for IO:
+  fun flat_map[A, B](self: IO[A], f: A -> IO[B]) -> IO[B]
     MkIO(_ => {
       let a = self.exec()
       let b = f(a)

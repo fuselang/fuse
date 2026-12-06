@@ -46,8 +46,8 @@ object Shifting {
     case VarBind(ty)           => VarBind(typeShiftAbove(d, c, ty))
     case TypeAbbBind(ty, k)    => TypeAbbBind(typeShiftAbove(d, c, ty), k)
     case c: TypeClassBind      => c
-    case TypeClassInstanceBind(cls, ty, m) =>
-      TypeClassInstanceBind(cls, typeShiftAbove(d, c, ty), m)
+    case TypeClassInstanceBind(cls, ty, m, p) =>
+      TypeClassInstanceBind(cls, typeShiftAbove(d, c, ty), m, p)
     case TermAbbBind(term, Some(ty)) =>
       TermAbbBind(termShiftAbove(d, c, term), Some(typeShiftAbove(d, c, ty)))
     case t @ TermAbbBind(_, None) => t

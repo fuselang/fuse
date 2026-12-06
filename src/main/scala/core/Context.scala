@@ -256,7 +256,7 @@ object Context {
     State
       .inspect { (ctx: Context) =>
         getNotes(ctx).collect {
-          case (_, TypeClassInstanceBind(className, ty, _))
+          case (_, TypeClassInstanceBind(className, ty, _, _))
               if cls.name == className =>
             ty
         }.toList
@@ -267,7 +267,7 @@ object Context {
   def getTypeInstances(typeName: String): ContextState[List[TypeClass]] =
     State.inspect { (ctx: Context) =>
       getNotes(ctx).foldLeft(List[TypeClass]()) {
-        case (acc, (binding, TypeClassInstanceBind(cls, tc: TypeVar, _)))
+        case (acc, (binding, TypeClassInstanceBind(cls, tc: TypeVar, _, _)))
             if Desugar.toTypeInstanceBindID(cls, typeName) == binding =>
           TypeClass(tc.info, cls) :: acc
         case (acc, _) => acc

@@ -27,8 +27,8 @@ impl Option[T]:
             }
             _ => None
 
-impl Monad for Option[T]:
-    fun flat_map[B](self, f: T -> Option[B]) -> Option[B]
+impl Monad for Option:
+    fun flat_map[T, B](self: Option[T], f: T -> Option[B]) -> Option[B]
         match self:
             Some(a) => f(a)
             None => None

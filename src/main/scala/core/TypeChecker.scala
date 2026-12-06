@@ -1016,9 +1016,27 @@ object TypeChecker {
     (name, b) match {
       case (
             Desugar.TypeInstancePattern(cls, ty),
-            TypeClassInstanceBind(_, _, m2)
+            TypeClassInstanceBind(instCls, instTy, m2, params)
           ) =>
         for {
+          traitKind <- getTypeClassKind(TypeClass(instTy.info, instCls))
+          tyKind <- pureKindOf(instTy)
+          // NOTE: The instance is declared for the type applied to its type
+          // variables, and that is the type that must have the trait's kind.
+          instKind = kindOfApplied(tyKind, params.length)
+          _ <- typeErrorEitherCond(
+            instKind == Some(traitKind),
+            (),
+            TraitInstanceKindMismatchTypeError(
+              instTy.info,
+              instCls,
+              ty,
+              params,
+              traitKind,
+              tyKind,
+              instKind
+            )
+          )
           m1 <- EitherT.liftF(getTypeClassMethods(cls))
           v <- difference(m1, m2) match {
             case Nil  => ().pure[StateEither]
@@ -1044,8 +1062,18 @@ object TypeChecker {
           TypeClass(ty.info, className),
           method
         )
-        (isSubType, _) <- subtype(typeClassMethodType, ty)
-        v <- isSubType match {
+        (instTy, params) <- getTypeInstance(ty.info, className, typeName)
+        ctxLength <- EitherT.liftF(
+          State.inspect((ctx: Context) => ctx._1.length)
+        )
+        expectedType = toTypeInstanceMethodType(
+          typeClassMethodType,
+          instTy,
+          params,
+          ctxLength
+        )
+        isEqual <- EitherT.liftF(isTypeEqual(expectedType, ty))
+        v <- isEqual match {
           case true  => ().pure[StateEither]
           case false =>
             TypeError.format(
@@ -1061,6 +1089,65 @@ object TypeChecker {
         }
       } yield v
     case _ => ().pure
+  }
+
+  /** Returns the kind of a type of kind `k` applied to `args` types, if it can
+    * take that many.
+    */
+  def kindOfApplied(k: Kind, args: Int): Option[Kind] = (k, args) match {
+    case (_, 0)                => Some(k)
+    case (KindArrow(_, k2), n) => kindOfApplied(k2, n - 1)
+    case _                     => None
+  }
+
+  /** Retrieves the type and the type variables a type class instance is
+    * declared for.
+    */
+  def getTypeInstance(
+      info: Info,
+      className: String,
+      typeName: String
+  ): StateEither[(Type, List[String])] =
+    for {
+      idx <- EitherT.liftF(
+        State.inspect((ctx: Context) =>
+          Context
+            .nameToIndex(ctx, Desugar.toTypeInstanceBindID(className, typeName))
+        )
+      )
+      binding <- idx match {
+        case Some(i) => Context.getBinding(info, i)
+        case None    => TypeError.format(BindingNotFoundTypeError(info))
+      }
+      instance <- binding match {
+        case TypeClassInstanceBind(_, ty, _, params) =>
+          (ty, params).pure[StateEither]
+        case _ => TypeError.format(BindingNotFoundTypeError(info))
+      }
+    } yield instance
+
+  /** Builds the type that an instance method must have: the type of the type
+    * class method with `Self` replaced by the instance type applied to its type
+    * variables, quantified over those variables.
+    */
+  def toTypeInstanceMethodType(
+      methodType: Type,
+      instTy: Type,
+      params: List[String],
+      ctxLength: Int
+  ): Type = methodType match {
+    case TypeAll(info, _, _, _, body) =>
+      val arity = params.length
+      val instance =
+        params.indices.foldLeft(typeShift(arity, instTy))((acc, i) =>
+          TypeApp(info, acc, TypeVar(info, arity - 1 - i, ctxLength + arity))
+        )
+      val instanceMethodType =
+        typeSubstituteTop(instance, typeShiftAbove(arity, 1, body))
+      params.foldRight(instanceMethodType)(
+        TypeAll(info, _, KindStar, Nil, _)
+      )
+    case _ => methodType
   }
 
   def getTypeClassKind(cls: TypeClass): StateEither[Kind] =
@@ -1517,7 +1604,7 @@ object TypeChecker {
             .getOrElse(false.pure[ContextState])
         }.map(_.forall(identity))
       case (TypeAll(_, tyX1, k1, cls1, tyS1), TypeAll(_, _, k2, cls2, tyT1))
-          if k1 == k2 && cls1 == cls2 =>
+          if k1 == k2 && cls1.map(_.name) == cls2.map(_.name) =>
         Context.addName(tyX1).flatMap(_ => isTypeEqual(tyS1, tyT1))
       case (TypeAbs(_, tyX1, tyS1), TypeAbs(_, _, tyT1)) =>
         Context.addName(tyX1).flatMap(_ => isTypeEqual(tyS1, tyT1))

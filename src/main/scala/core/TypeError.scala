@@ -289,6 +289,16 @@ case class KindTypeClassMismatchTypeError(
     typeClass: List[TypeClass],
     code: String = "E0042"
 ) extends TypeError
+case class TraitInstanceKindMismatchTypeError(
+    info: Info,
+    typeClass: String,
+    typeName: String,
+    params: List[String],
+    expectedKind: Kind,
+    typeKind: Kind,
+    instanceKind: Option[Kind],
+    code: String = "E0043"
+) extends TypeError
 
 object TypeError {
   def format[T](error: TypeError): StateEither[T] = {
@@ -742,6 +752,32 @@ object TypeError {
       case KindTypeClassMismatchTypeError(info, cls, code) =>
         consoleError(
           s"`{${cls.map(_.name).mkString(", ")}}` type classes have different kinds",
+          info,
+          Some(code)
+        ).pure[StateEither]
+      case TraitInstanceKindMismatchTypeError(
+            info,
+            cls,
+            typeName,
+            params,
+            expectedKind,
+            typeKind,
+            instanceKind,
+            code
+          ) =>
+        val expected = Representation.kindToString(expectedKind)
+        val found = instanceKind match {
+          case Some(k) =>
+            val instance = params match {
+              case Nil => typeName
+              case _   => s"$typeName[${params.mkString(", ")}]"
+            }
+            s"`$instance` has kind `${Representation.kindToString(k)}`"
+          case None =>
+            s"`$typeName` of kind `${Representation.kindToString(typeKind)}` is applied to ${params.length} type arguments"
+        }
+        consoleError(
+          s"trait `$cls` expects kind `$expected`, but $found",
           info,
           Some(code)
         ).pure[StateEither]
