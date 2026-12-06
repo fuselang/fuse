@@ -8405,6 +8405,30 @@ fun main() -> i32
       ExecutableOutput("", 2)
     )
   }
+
+  test("execute operator on result of bounded generic call") {
+    fuse(
+      """
+trait Describe:
+  fun describe(self) -> str;
+
+type Box[T]:
+  value: T
+
+impl Describe for Box[T]:
+  fun describe(self) -> str
+    "box"
+
+fun announce[T: Describe](t: T) -> str
+  "Got " + t.describe()
+
+fun main() -> i32
+  _print(announce(Box(5)) + "!")
+  0
+      """,
+      ExecutableOutput("Got box!")
+    )
+  }
 }
 
 object CompilerTests {
