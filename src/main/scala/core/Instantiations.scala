@@ -235,20 +235,19 @@ object Instantiations {
               a == 1 || methodType.map(getTypeArrity).contains(tys.length)
             case _ => false
           }
-          // The type arguments of a trait method with several type
-          // parameters, one for every parameter and in their order. The
-          // receiver doesn't solve all of them most of the time. The others
-          // are left as existential variables, and are solved in place by
-          // the applications that follow.
+          // The type arguments of a method with several type parameters,
+          // one for every parameter and in their order. The receiver
+          // doesn't solve all of them most of the time. The others are left
+          // as existential variables, and are solved in place by the
+          // applications that follow.
           typeParamTys <- (
-            traitOpt.isDefined || methodIdx.isEmpty,
             peeled.length > 1 && methodType
               .map(getTypeArrity)
               .contains(peeled.length)
           ) match {
-            case (true, true) =>
+            case true =>
               peeled.traverse(toTypeParamSolution(_)).map(Option(_))
-            case _ => Option.empty[List[Type]].pure[StateEither]
+            case false => Option.empty[List[Type]].pure[StateEither]
           }
           result <- (typeParamTys, arityOk) match {
             case (Some(paramTys), _) =>
@@ -336,9 +335,9 @@ object Instantiations {
                 case None      => tys
               }
           }
-          // The method projection has collected the type arguments of a
-          // trait method already. This application solves the ones it left
-          // open, it doesn't instantiate the method again.
+          // The method projection has collected the type arguments of the
+          // method already. This application solves the ones it left open,
+          // and it doesn't instantiate a trait method again.
           collected = acc.find(i => i.i == methodID && i.term == methodTerm)
           isTraitMethod <- EitherT.liftF(
             State.inspect { (ctx: Context) =>
@@ -348,7 +347,7 @@ object Instantiations {
           result <- (collected, isTraitMethod) match {
             case (Some(inst), true) if !hasEVarPlaceholder(inst.tys) =>
               acc.pure[StateEither]
-            case (Some(inst), true) =>
+            case (Some(inst), _) if hasEVarPlaceholder(inst.tys) =>
               inst.tys
                 .traverse {
                   case eV: TypeEVar => toTypeParamSolution(eV)

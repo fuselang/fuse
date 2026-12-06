@@ -8376,6 +8376,35 @@ fun main() -> i32
       ExecutableOutput("functor", 11, includeStdlib = true)
     )
   }
+
+  test("execute named function passed to generic method") {
+    fuse(
+      """
+type Lst[A]:
+  Con(h: A, t: Lst[A])
+  Nl
+
+impl Lst[A]:
+  fun first(self, d: A) -> A
+    match self:
+      Con(h, t) => h
+      Nl => d
+
+  fun each[B](self, f: A -> B) -> Lst[B]
+    match self:
+      Con(h, t) => Con(f(h), t.each(f))
+      Nl => Nl[B]
+
+fun inc(a: i32) -> i32
+  a + 1
+
+fun main() -> i32
+  let l = Con(1, Con(2, Nl))
+  l.each(inc).first(0)
+      """,
+      ExecutableOutput("", 2)
+    )
+  }
 }
 
 object CompilerTests {
