@@ -193,7 +193,7 @@ object Instantiations {
         // is relaxed there. Without the relaxation, multi-arg impl
         // methods would produce a missing specialized bind at GRIN-gen.
         for {
-          (objType, _) <- pureInfer(obj)
+          objType <- inferReceiverType(obj)
           typeName <- EitherT.liftF(getNameFromType(objType))
           traitOpt <- findMethodTrait(typeName, method)
           (methodID, isTraitDefault) <- resolveMethodId(
@@ -278,7 +278,7 @@ object Instantiations {
       case (_: TermApp, methodTerm @ TermMethodProj(_, obj, method), _)
           if tys.nonEmpty =>
         for {
-          (objType, _) <- pureInfer(obj) // type of the object, not the method
+          objType <- inferReceiverType(obj)
           typeName <- EitherT.liftF(getNameFromType(objType))
           traitOpt <- findMethodTrait(typeName, method)
           (methodID, isTraitDefault) <- resolveMethodId(
@@ -625,6 +625,16 @@ object Instantiations {
         case false => resolvedTys.takeRight(arity)
       }
   }
+
+  /** The type of the receiver of a method call. The type of a variable bound by
+    * `let` can refer to the context it was inferred in, e.g. the result of
+    * `l.map(f)`, so it's shifted to the current one before its name is looked
+    * up.
+    */
+  def inferReceiverType(obj: Term): StateEither[Type] =
+    pureInfer(obj).flatMap { case (objType, _) =>
+      EitherT.liftF(typeShiftOnContextDiff(objType))
+    }
 
   /** The solution of the existential variable introduced for a type parameter,
     * or the variable itself as long as it isn't solved.

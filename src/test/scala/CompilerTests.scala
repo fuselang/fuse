@@ -8335,6 +8335,18 @@ fun main() -> i32
       ExecutableOutput("", 2)
     )
   }
+
+  test("execute method on let bound result of trait method") {
+    fuse(
+      """
+fun main() -> i32
+  let l = Cons(1, Cons(2, Nil))
+  let m = l.map(a => a + 1)
+  m.length()
+      """,
+      ExecutableOutput("", 2, includeStdlib = true)
+    )
+  }
 }
 
 object CompilerTests {
