@@ -138,18 +138,13 @@ object Compiler {
   }
 
   def methodSigTypeRefs(sig: FMethodSig): Set[String] = {
+    val selfType = sig.p.toList.flatMap(_.self).flatMap(_.t)
     val paramTypes =
       sig.p.toList.flatMap(_.params.toList.flatten).map(_.t)
-    (paramTypes :+ sig.r).flatMap(typeRefs).toSet
+    (selfType ++ paramTypes :+ sig.r).flatMap(typeRefs).toSet
   }
 
-  def typeRefs(t: FType): Set[String] = t match {
-    case FSimpleType(_, id, args) =>
-      Set(id.value) ++ args.toList.flatten.flatMap(typeRefs)
-    case FTupleType(_, ts)      => ts.flatMap(typeRefs).toSet
-    case FFuncType(_, ins, out) => (ins :+ out).flatMap(typeRefs).toSet
-    case FUnitType(_)           => Set.empty
-  }
+  def typeRefs(t: FType): Set[String] = Desugar.typeRefs(t)
 
   /** Kahn-style topological sort. Each pass emits every file whose `requires`
     * is satisfied by files already emitted; if no file is ready and the

@@ -204,28 +204,42 @@ object Instantiations {
           methodIdx <- EitherT.liftF(
             State.inspect { (ctx: Context) => nameToIndex(ctx, methodID) }
           )
-          methodArity <- methodIdx match {
-            case None      => Option.empty[Int].pure[StateEither]
-            case Some(idx) =>
-              getType(UnknownInfo, idx).map(t => Some(getValueArity(t)))
+          methodType <- methodIdx match {
+            // The receiver is a type variable bound by a trait, so the
+            // method is the one of the instance the variable stands for.
+            case None      => boundedMethodType(objType, method)
+            case Some(idx) => getType(UnknownInfo, idx).map(Option(_))
           }
-          arityOk = (methodArity, traitOpt) match {
+          arityOk = (methodType.map(getValueArity), traitOpt) match {
             // Non-trait impl method: any non-zero arity collects
             // (Loophole M).
-            case (Some(a), None) => a >= 1
-            // Trait method or unknown arity: preserve legacy arity-1
-            // guard to avoid double-collection.
-            case (Some(a), _) => a == 1
-            case _            => false
+            case (Some(a), None) if methodIdx.isDefined => a >= 1
+            // Trait method: collect when this is the only application, or
+            // when the receiver fixes every type parameter of the method.
+            // Otherwise the outer applications collect, and collecting here
+            // too would instantiate the method twice.
+            case (Some(a), _) =>
+              a == 1 || methodType.map(getTypeArrity).contains(tys.length)
+            case _ => false
           }
           result <- arityOk match {
             case false => acc.pure[StateEither]
             case true  =>
               for {
                 resolvedTys <- tys.traverse(resolveTypeConstructorsInType(_))
-                finalTys = isTraitDefault match {
-                  case true  => TypeId(UnknownInfo, typeName) +: resolvedTys
-                  case false => resolvedTys
+                selfTy <- toSelfType(objType, typeName, traitOpt)
+                receiverVar = findRootTypeVar(objType).map(_.index)
+                finalTys = (isTraitDefault, methodIdx) match {
+                  case (true, _) => selfTy +: resolvedTys
+                  // The type variable of the receiver stands for the
+                  // instance, it isn't a type argument of the method.
+                  case (false, None) =>
+                    resolvedTys.filterNot {
+                      case TypeVar(_, index, _, _) =>
+                        receiverVar.contains(index)
+                      case _ => false
+                    }
+                  case (false, _) => resolvedTys
                 }
               } yield acc :+ Instantiation(methodID, methodTerm, finalTys, cls)
           }
@@ -270,8 +284,9 @@ object Instantiations {
           // For trait default methods, prepend the receiver's concrete
           // type because the trait default has an extra outermost TermTAbs
           // for the receiver-type parameter.
+          selfTy <- toSelfType(objType, typeName, traitOpt)
           finalTys = isTraitDefault match {
-            case true  => TypeId(UnknownInfo, typeName) +: tys
+            case true  => selfTy +: tys
             case false =>
               objTypeArg match {
                 case Some(arg) => arg +: tys
@@ -543,6 +558,62 @@ object Instantiations {
           }
         case false => resolvedTys.takeRight(arity)
       }
+  }
+
+  /** Type of the trait method a receiver gets from the bounds of its type
+    * variable, if the receiver is such a variable.
+    */
+  def boundedMethodType(
+      objType: Type,
+      method: String
+  ): StateEither[Option[Type]] = findRootTypeVar(objType) match {
+    case Some(tv) =>
+      for {
+        bounds <- EitherT.liftF(getTypeBounds(tv))
+        methodTypes <- bounds.traverse(
+          getTypeClassMethodType(_, method)
+            .map(Option(_))
+            .recover { case _ => None }
+        )
+      } yield methodTypes.flatten.headOption
+    case None => Option.empty[Type].pure[StateEither]
+  }
+
+  /** The type `Self` stands for when a trait method is called on a receiver:
+    * the receiver type without the type arguments the trait applies `Self` to,
+    * e.g. `State[S]` for a `Monad` method called on `State[S, A]`.
+    */
+  def toSelfType(
+      objType: Type,
+      typeName: String,
+      traitOpt: Option[TypeClass]
+  ): StateEither[Type] = traitOpt match {
+    case Some(cls) =>
+      for {
+        kind <- getTypeClassKind(cls)
+        selfTy <- dropTypeArgs(objType, kindArity(kind)) match {
+          case app: TypeApp => resolveTypeConstructorsInType(app)
+          case _ => (TypeId(UnknownInfo, typeName): Type).pure[StateEither]
+        }
+      } yield selfTy
+    case None => (TypeId(UnknownInfo, typeName): Type).pure[StateEither]
+  }
+
+  def kindArity(k: Kind): Int = k match {
+    case KindArrow(_, k2) => 1 + kindArity(k2)
+    case _                => 0
+  }
+
+  def dropTypeArgs(ty: Type, n: Int): Type = (ty, n) match {
+    case (_, 0)                  => ty
+    case (TypeApp(_, ty1, _), _) => dropTypeArgs(ty1, n - 1)
+    case _                       => ty
+  }
+
+  /** The type arguments a type constructor is applied to. */
+  def typeArgs(ty: Type): List[Type] = ty match {
+    case TypeApp(_, ty1, ty2) => typeArgs(ty1) :+ ty2
+    case _                    => Nil
   }
 
   /** Resolve TypeVar type constructors inside TypeApp to TypeId.

@@ -1087,8 +1087,7 @@ fun main() -> i32
 
   }
   test("check generic trait monad for state") {
-    fuse(
-      """
+    fuse("""
 trait Monad:
   fun unit[B](a: B) -> Self[B];
   fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
@@ -1109,7 +1108,7 @@ impl State[S, A]:
     match self.exec(s):
       Tuple(v, _) => v
 
-impl Monad for State:
+impl Monad for State[S]:
   fun unit[S, A](a: A) -> State[S, A]
     let f = (s: S) => Tuple(a, s) 
     State(f)
@@ -1125,13 +1124,7 @@ fun main() -> i32
   let s = State::unit(5)
   let s1 = s.flat_map(i => State(a => Tuple(a + i, i)))
   s1.value(2)
-        """,
-      CheckOutput(
-        Some(
-          "trait `Monad` expects kind `* -> *`, but `State` has kind `* -> * -> *`"
-        )
-      )
-    )
+        """)
   }
   test("check trait instance rejects type arguments on the type") {
     fuse(
@@ -1154,7 +1147,7 @@ fun main() -> i32
         """,
       CheckOutput(
         Some(
-          "type arguments are not allowed on `Option` in a trait instance; write `impl Functor for Option:` and annotate `self: Option[A]` in the methods"
+          "trait `Functor` expects kind `* -> *`, but `Option[A]` has kind `*`"
         )
       )
     )
@@ -1190,6 +1183,433 @@ fun main() -> i32
           "`Self` is applied to different numbers of type arguments (1, 2) in trait `Weird`"
         )
       )
+    )
+  }
+  test("check trait rejects bare self when self type is applied") {
+    fuse(
+      """
+trait Monad:
+  fun unit[A](a: A) -> Self[A];
+  fun flat_map[A, B](self, f: A -> Self[B]) -> Self[B];
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "`self` has type `Self`, but trait `Monad` applies `Self` to 1 type argument; annotate it as `self: Self[A]`"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance rejects type parameters on the trait") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Functor[A] for Opt:
+  fun map[A, B](self: Opt[A], f: A -> B) -> Opt[B]
+    match self:
+      Som(v) => Som(f(v))
+      _ => Non
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "trait `Functor` cannot take type parameters `[A]` in an instance; write `impl Functor for Opt:`"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance method rejects permuted type params") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Functor for Opt:
+  fun map[Y, X](self: Opt[X], f: X -> Y) -> Opt[Y]
+    match self:
+      Som(v) => Som(f(v))
+      _ => Non
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "expected `[Self::* -> *]: Functor, [A::*], [B::*] => Self[A] -> A -> B -> Self[B]`, found `[Y::*], [X::*] => Opt[X] -> X -> Y -> Opt[Y]` for `map`"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance method rejects swapped type param names") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Functor for Opt:
+  fun map[B, A](self: Opt[A], f: A -> B) -> Opt[B]
+    match self:
+      Som(v) => Som(f(v))
+      _ => Non
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "expected `[Self::* -> *]: Functor, [A::*], [B::*] => Self[A] -> A -> B -> Self[B]`, found `[B::*], [A::*] => Opt[A] -> A -> B -> Opt[B]` for `map`"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance method with bounded type param") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+trait Describe:
+  fun describe[A: Show](self, a: A) -> str;
+
+type Point:
+  x: i32
+  y: i32
+
+impl Show for i32:
+  fun show(self) -> str
+    int_to_str(self)
+
+impl Describe for Point:
+  fun describe[A: Show](self, a: A) -> str
+    a.show()
+
+fun main() -> i32
+  let p = Point(1, 2)
+  let s = p.describe(5)
+  0
+        """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
+  test("check trait instance method rejects self of another type") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+type Box[T]:
+  Full(T)
+  Empty
+
+impl Functor for Opt:
+  fun map[A, B](self: Box[A], f: A -> B) -> Box[B]
+    match self:
+      Full(v) => Full(f(v))
+      _ => Empty
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some("`self` must be of type `Opt`, found `Box`"),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance static method rejects another type for self") {
+    fuse(
+      """
+trait Monad:
+  fun unit[A](a: A) -> Self[A];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+type Box[T]:
+  Full(T)
+  Empty
+
+impl Monad for Box:
+  fun unit[A](a: A) -> Box[A]
+    Full(a)
+
+impl Monad for Opt:
+  fun unit[A](a: A) -> Box[A]
+    Full(a)
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "expected `[Self::* -> *]: Monad, [A::*] => A -> Self[A]`, found `[A::*] => A -> Box[A]` for `unit`"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check type method rejects self of another type") {
+    fuse(
+      """
+type Opt[T]:
+  Som(T)
+  Non
+
+type Box[T]:
+  Full(T)
+  Empty
+
+impl Opt[T]:
+  fun is_full(self: Box[T]) -> bool
+    match self:
+      Full(v) => true
+      _ => false
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some("`self` must be of type `Opt`, found `Box`"),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait method rejects self of another type") {
+    fuse(
+      """
+trait Shape:
+  fun area(self: i32) -> i32;
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some("`self` must be of type `Self`, found `i32`"),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check type method with annotated self") {
+    fuse(
+      """
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Opt[T]:
+  fun is_some(self: Opt[T]) -> bool
+    match self:
+      Som(v) => true
+      _ => false
+
+  fun or_else[A](self: Opt[A], a: A) -> A
+    match self:
+      Som(v) => v
+      _ => a
+
+fun main() -> i32
+  let o = Som(5)
+  match o.is_some():
+    true => o.or_else(1)
+    false => 0
+        """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
+  test("check trait instance for applied type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for i32:
+  fun show(self) -> str
+    int_to_str(self)
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      _ => "none"
+
+fun display[T: Show](t: T) -> str
+  t.show()
+
+fun main() -> i32
+  let o = Som(5)
+  let a = o.show()
+  let b = display(5)
+  let c = display(o)
+  0
+        """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
+  test("check trait instance for applied type with annotated self") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self: Opt[T]) -> str
+    "opt"
+
+fun main() -> i32
+  let o = Som(5)
+  let a = o.show()
+  0
+        """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
+  test("check trait instance for partially applied type") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+  fun twice[A](self: Self[A], f: A -> A) -> Self[A]
+    self.map(f).map(f)
+
+type Tagged[T, A]:
+  tag: T
+  value: A
+
+impl Functor for Tagged[T]:
+  fun map[A, B](self: Tagged[T, A], f: A -> B) -> Tagged[T, B]
+    Tagged(self.tag, f(self.value))
+
+fun main() -> i32
+  let t = Tagged("x", 5)
+  let u = t.map(a => a + 1)
+  let v = u.twice(a => a * 2)
+  v.value
+        """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
+  test("check trait instance rejects type constructor for kind star trait") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt:
+  fun show[A](self: Opt[A]) -> str
+    "opt"
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some("trait `Show` expects kind `*`, but `Opt` has kind `* -> *`"),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance rejects repeated type variables") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Pair[A, B]:
+  fst: A
+  snd: B
+
+impl Show for Pair[A, A]:
+  fun show(self) -> str
+    "pair"
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "type variables `[A, A]` of `Pair` in a trait instance must be distinct"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check trait instance rejects too many type arguments") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[A, B]:
+  fun show(self) -> str
+    "opt"
+
+fun main() -> i32
+  0
+        """,
+      CheckOutput(
+        Some(
+          "trait `Show` expects kind `*`, but `Opt` of kind `* -> *` is applied to 2 type arguments"
+        ),
+        includeStdlib = false
+      )
+    )
+  }
+  test("check stdlib ordering follows types in self annotations") {
+    val entries = List(
+      (
+        Paths.get("a_sized.fuse"),
+        "trait Sized:\n  fun size[A](self: Self[List[A]]) -> i32;\n"
+      ),
+      (
+        Paths.get("z_list.fuse"),
+        "type List[T]:\n  Cons(h: T, t: List[T])\n  Nil\n"
+      )
+    )
+    assertEquals(
+      Compiler.orderStdlibEntries(entries).map(_.map(_._1.toString)),
+      Right(List("z_list.fuse", "a_sized.fuse"))
     )
   }
   test("check generic traits monad + show with default implementation") {
@@ -2220,6 +2640,96 @@ fun main() -> i32
     """)
   }
 
+  test("check function type rejects type constructor as parameter type") {
+    fuse(
+      """
+type List[A]:
+    Cons(h: A, t: List[A])
+    Nil
+
+fun f(g: List -> i32) -> i32
+    0
+
+fun main() -> i32
+    0
+      """,
+      CheckOutput(Some("E0005"))
+    )
+  }
+
+  test(
+    "check trait default method rejects type constructor as parameter type"
+  ) {
+    fuse(
+      """
+type List[A]:
+    Cons(h: A, t: List[A])
+    Nil
+
+trait Sized:
+    fun size[A](self: Self[A], x: List) -> i32
+        0
+
+fun main() -> i32
+    0
+      """,
+      CheckOutput(Some("E0005"))
+    )
+  }
+
+  test("check trait instance method declares type variable of instance again") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show[T](self) -> str
+    "opt"
+
+fun main() -> i32
+  let s = Som(1).show()
+  0
+      """,
+      CheckOutput(None)
+    )
+  }
+
+  test("check type param with two bounds and both instances") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+trait Named:
+  fun name(self) -> str;
+
+type Color:
+  Red
+  Green
+
+impl Show for Color:
+  fun show(self) -> str
+    "color"
+
+impl Named for Color:
+  fun name(self) -> str
+    "red"
+
+fun both[T: Show + Named](t: T) -> i32
+  0
+
+fun main() -> i32
+  let s = both(Red)
+  0
+      """,
+      CheckOutput(None)
+    )
+  }
 }
 
 class CompilerBuildTests extends CompilerTests {
@@ -4864,6 +5374,114 @@ grinMain _9 =
     )
   }
 
+  test("build trait instance for applied type with bounded generic") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for i32:
+  fun show(self) -> str
+    int_to_str(self)
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun display[T: Show](t: T) -> str
+  t.show()
+
+fun main() -> i32
+  let o = Som(5)
+  _print(display(o))
+  0
+      """,
+      BuildOutput("""
+Som'i32 t10 =
+ store (CSomi32 t10)
+
+Non'i32 =  store (CNoni32)
+
+showi32Show' self2 =
+ _prim_int_str self2
+
+showOptShowi32' self3 =
+ p6 <- fetch self3
+ case p6 of
+  (CSomi32 v6) ->
+   pure #"some"
+  #default ->
+   pure #"none"
+
+displayOpti32Show' t7 =
+ showOptShowi32' t7
+
+grinMain _8 =
+ o9 <-  Som'i32 5
+ p11 <- displayOpti32Show' o9
+ _12 <-  _prim_string_print p11
+ pure 0
+        """)
+    )
+  }
+
+  test("build trait default method for applied type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+  fun show_twice(self) -> str
+    self.show() + self.show()
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun main() -> i32
+  let o = Som(5)
+  _print(o.show_twice())
+  0
+      """,
+      BuildOutput("""
+showtwiceShowOpti32Opti32Show' self0 =
+ p2 <- showOptShowi32' self0
+ p3 <- showOptShowi32' self0
+ _prim_string_concat p2 p3
+
+Som'i32 t13 =
+ store (CSomi32 t13)
+
+Non'i32 =  store (CNoni32)
+
+showOptShowi32' self5 =
+ p8 <- fetch self5
+ case p8 of
+  (CSomi32 v8) ->
+   pure #"some"
+  #default ->
+   pure #"none"
+
+grinMain _9 =
+ o10 <-  Som'i32 5
+ p12 <- showtwiceShowOpti32Opti32Show' o10
+ _14 <-  _prim_string_print p12
+ pure 0
+        """)
+    )
+  }
+
 }
 
 class CompilerExecTests extends CompilerTests {
@@ -4947,6 +5565,134 @@ fun main() -> i32
         Nil => 0
       """,
       ExecutableOutput("", expectedExitCode = 1)
+    )
+  }
+
+  test("execute trait instance for applied type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun main() -> i32
+  let o = Som(5)
+  _print(o.show())
+  0
+      """,
+      ExecutableOutput("some")
+    )
+  }
+
+  test("execute trait instance for applied type with bounded generic") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for i32:
+  fun show(self) -> str
+    int_to_str(self)
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun display[T: Show](t: T) -> str
+  t.show()
+
+fun main() -> i32
+  let o = Som(5)
+  _print(display(o))
+  0
+      """,
+      ExecutableOutput("some")
+    )
+  }
+
+  test("execute trait default method for applied type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+  fun show_twice(self) -> str
+    self.show() + self.show()
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Show for Opt[T]:
+  fun show(self) -> str
+    match self:
+      Som(v) => "some"
+      Non => "none"
+
+fun main() -> i32
+  let o = Som(5)
+  _print(o.show_twice())
+  0
+      """,
+      ExecutableOutput("somesome")
+    )
+  }
+
+  test("execute trait method with arguments for applied type") {
+    fuse(
+      """
+trait Same:
+  fun same(self, other: Self) -> bool;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Same for Opt[T]:
+  fun same(self, other: Opt[T]) -> bool
+    match self:
+      Som(a) => {
+        match other:
+          Som(b) => true
+          Non => false
+      }
+      Non => {
+        match other:
+          Som(b) => false
+          Non => true
+      }
+
+fun both[T: Same](a: T, b: T) -> bool
+  a.same(b)
+
+fun main() -> i32
+  let a = Som(5)
+  let b = Som(6)
+  let direct = a.same(b)
+  let bounded = both(a, Non[i32])
+  match direct:
+    true => {
+      match bounded:
+        true => 1
+        false => 2
+    }
+    false => 3
+      """,
+      ExecutableOutput("", expectedExitCode = 2)
     )
   }
 
@@ -6533,6 +7279,47 @@ fun main() -> i32
     )
   }
 
+  test("execute partial application created in match arm") {
+    fuse(
+      """
+type Opt[T]:
+    Som(T)
+    Non
+
+fun sum(x: i32, y: i32) -> i32
+    x + y
+
+fun apply_fn(f: i32 -> i32, x: i32) -> i32
+    f(x)
+
+fun add_to(o: Opt[i32], y: i32) -> i32
+    match o:
+        Som(v) => apply_fn(sum(v), y)
+        Non => y
+
+fun main() -> i32
+    _print(int_to_str(add_to(Som(3), 4)))
+    0
+      """,
+      ExecutableOutput("7")
+    )
+  }
+
+  test("execute generic partial application with distinct types") {
+    fuse(
+      """
+fun pick[A, B](a: A, b: B) -> A
+    a
+
+fun main() -> i32
+    let f = pick(7)
+    _print(int_to_str(f("x")))
+    0
+      """,
+      ExecutableOutput("7")
+    )
+  }
+
   test(
     "execute partial application with hoisted argument and outer reference"
   ) {
@@ -7004,6 +7791,315 @@ fun main() -> i32
     0
       """,
       ExecutableOutput("\"")
+    )
+  }
+
+  test("execute trait method with own type argument of another type") {
+    fuse(
+      """
+trait Pick:
+  fun pick[A](self, other: A) -> A;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Pick for Opt[T]:
+  fun pick[A](self, other: A) -> A
+    other
+
+fun go[T: Pick](x: T, y: str) -> str
+  x.pick(y)
+
+fun main() -> i32
+  _print(go(Som(1), "ok"))
+  0
+      """,
+      ExecutableOutput("ok")
+    )
+  }
+
+  test("execute bounded generic with two type arguments of one applied type") {
+    fuse(
+      """
+trait Alt:
+  fun or_else(self, other: Self) -> Self;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Alt for Opt[T]:
+  fun or_else(self, other: Opt[T]) -> Opt[T]
+    match self:
+      Som(v) => self
+      Non => other
+
+fun second[A: Alt, B: Alt](a: A, b: B, c: B) -> B
+  b.or_else(c)
+
+fun main() -> i32
+  let r = second(Som("a"), Som("y"), Som("x"))
+  match r:
+    Som(s) => _print(s)
+    Non => _print("none")
+  0
+      """,
+      ExecutableOutput("y")
+    )
+  }
+
+  test("execute bounded generic calls method of first bounded type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Color:
+  Red
+  Green
+
+type Shape:
+  Circle
+  Square
+
+impl Show for Color:
+  fun show(self) -> str
+    "color"
+
+impl Show for Shape:
+  fun show(self) -> str
+    "shape"
+
+fun describe[A: Show, B: Show](a: A, b: B) -> str
+  a.show()
+
+fun main() -> i32
+  _print(describe(Red, Circle))
+  0
+      """,
+      ExecutableOutput("color")
+    )
+  }
+
+  test("execute bounded generic calls method of second bounded type") {
+    fuse(
+      """
+trait Show:
+  fun show(self) -> str;
+
+type Color:
+  Red
+  Green
+
+type Shape:
+  Circle
+  Square
+
+impl Show for Color:
+  fun show(self) -> str
+    "color"
+
+impl Show for Shape:
+  fun show(self) -> str
+    "shape"
+
+fun describe[A: Show, B: Show](a: A, b: B) -> str
+  b.show()
+
+fun main() -> i32
+  _print(describe(Red, Circle))
+  0
+      """,
+      ExecutableOutput("shape")
+    )
+  }
+
+  test("execute bounded generic calls generic method of first bounded type") {
+    fuse(
+      """
+trait Tag:
+  fun tag[A](self, other: A) -> str;
+
+type Color:
+  Red
+  Green
+
+type Shape:
+  Circle
+  Square
+
+impl Tag for Color:
+  fun tag[A](self, other: A) -> str
+    "color"
+
+impl Tag for Shape:
+  fun tag[A](self, other: A) -> str
+    "shape"
+
+fun describe[X: Tag, Y: Tag](x: X, y: Y) -> str
+  x.tag(1)
+
+fun main() -> i32
+  _print(describe(Red, Circle))
+  0
+      """,
+      ExecutableOutput("color")
+    )
+  }
+  test("execute bounded generic calls generic method of second bounded type") {
+    fuse(
+      """
+trait Tag:
+  fun tag[A](self, other: A) -> str;
+
+type Color:
+  Red
+  Green
+
+type Shape:
+  Circle
+  Square
+
+impl Tag for Color:
+  fun tag[A](self, other: A) -> str
+    "color"
+
+impl Tag for Shape:
+  fun tag[A](self, other: A) -> str
+    "shape"
+
+fun describe[X: Tag, Y: Tag](x: X, y: Y) -> str
+  y.tag(1)
+
+fun main() -> i32
+  _print(describe(Red, Circle))
+  0
+      """,
+      ExecutableOutput("shape")
+    )
+  }
+  test("execute bounded generic calls generic method of both bounded types") {
+    fuse(
+      """
+trait Tag:
+  fun tag[A](self, other: A) -> str;
+
+type Color:
+  Red
+  Green
+
+type Shape:
+  Circle
+  Square
+
+impl Tag for Color:
+  fun tag[A](self, other: A) -> str
+    "color"
+
+impl Tag for Shape:
+  fun tag[A](self, other: A) -> str
+    "shape"
+
+fun describe[X: Tag, Y: Tag](x: X, y: Y) -> i32
+  let a = x.tag(1)
+  let b = y.tag(1)
+  _print(a)
+  _print(b)
+  0
+
+fun main() -> i32
+  describe(Red, Circle)
+      """,
+      ExecutableOutput("colorshape")
+    )
+  }
+  test(
+    "execute bounded generic with two type arguments of one type constructor"
+  ) {
+    fuse(
+      """
+trait Alt:
+  fun or_else(self, other: Self) -> Self;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Alt for Opt[T]:
+  fun or_else(self, other: Opt[T]) -> Opt[T]
+    match self:
+      Som(v) => self
+      Non => other
+
+fun second[A: Alt, B: Alt](a: A, b: B, c: B) -> B
+  b.or_else(c)
+
+fun main() -> i32
+  let r = second(Som(1), Som("y"), Som("x"))
+  match r:
+    Som(s) => _print(s)
+    Non => _print("none")
+  0
+      """,
+      ExecutableOutput("y")
+    )
+  }
+  test("execute trait method with own type argument equal to receiver type") {
+    fuse(
+      """
+trait Pick:
+  fun pick[A](self, other: A) -> A;
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Pick for Opt[T]:
+  fun pick[A](self, other: A) -> A
+    other
+
+fun go[T: Pick](x: T, y: T) -> T
+  x.pick(y)
+
+fun main() -> i32
+  match go(Som(1), Som(2)):
+    Som(v) => _print(int_to_str(v))
+    Non => _print("none")
+  0
+      """,
+      ExecutableOutput("2")
+    )
+  }
+  test("execute bounded generic calls static method of the bound in closure") {
+    fuse(
+      """
+trait Monad:
+  fun unit[A](a: A) -> Self[A];
+  fun flat_map[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+
+type Opt[T]:
+  Som(T)
+  Non
+
+impl Monad for Opt:
+  fun unit[A](a: A) -> Opt[A]
+    Som(a)
+  fun flat_map[A, B](self: Opt[A], f: A -> Opt[B]) -> Opt[B]
+    match self:
+      Som(v) => f(v)
+      Non => Non
+
+fun lift[T: Monad, A, B](x: T[A], f: A -> B) -> T[B]
+  x.flat_map(a => T::unit(f(a)))
+
+fun main() -> i32
+  match lift(Som(1), v => v + 1):
+    Som(v) => _print(int_to_str(v))
+    Non => _print("none")
+  0
+      """,
+      ExecutableOutput("2")
     )
   }
 }

@@ -293,8 +293,10 @@ case class TraitInstanceKindMismatchTypeError(
     info: Info,
     typeClass: String,
     typeName: String,
+    params: List[String],
     expectedKind: Kind,
     typeKind: Kind,
+    instanceKind: Option[Kind],
     code: String = "E0043"
 ) extends TypeError
 
@@ -757,12 +759,25 @@ object TypeError {
             info,
             cls,
             typeName,
+            params,
             expectedKind,
             typeKind,
+            instanceKind,
             code
           ) =>
+        val expected = Representation.kindToString(expectedKind)
+        val found = instanceKind match {
+          case Some(k) =>
+            val instance = params match {
+              case Nil => typeName
+              case _   => s"$typeName[${params.mkString(", ")}]"
+            }
+            s"`$instance` has kind `${Representation.kindToString(k)}`"
+          case None =>
+            s"`$typeName` of kind `${Representation.kindToString(typeKind)}` is applied to ${params.length} type arguments"
+        }
         consoleError(
-          s"trait `$cls` expects kind `${Representation.kindToString(expectedKind)}`, but `$typeName` has kind `${Representation.kindToString(typeKind)}`",
+          s"trait `$cls` expects kind `$expected`, but $found",
           info,
           Some(code)
         ).pure[StateEither]
