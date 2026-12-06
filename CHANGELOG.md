@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/fuselang/fuse/compare/v0.5.0...v0.5.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* trait method calls that type-check but fail to build ([#23](https://github.com/fuselang/fuse/issues/23)) ([f1035cf](https://github.com/fuselang/fuse/commit/f1035cfd83c649a6f46d3ebb4c8f48a9af75f6ab))
+
 ## [0.5.0](https://github.com/fuselang/fuse/compare/v0.4.2...v0.5.0) (2026-12-06)
 
 
