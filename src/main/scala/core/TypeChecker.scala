@@ -204,10 +204,14 @@ object TypeChecker {
       case TermClosure(info, variable, Some(variableType), expr) =>
         for {
           _ <- checkKindStar(variableType)
-          _ <- EitherT.liftF(
+          b <- EitherT.liftF(
             Context.addBinding(variable, VarBind(variableType))
           )
           (tyT2, insts) <- pureInfer(expr)
+          // NOTE: The parameter is in scope of the body only. Left in the
+          // context, it shifts every binding the terms after the closure
+          // refer to, e.g. when the closure is passed as an argument.
+          _ <- EitherT.liftF(peel(b))
         } yield (TypeArrow(info, variableType, typeShift(-1, tyT2)), insts)
       case TermClosure(info, variable, None, expr) =>
         for {

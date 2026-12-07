@@ -2730,6 +2730,21 @@ fun main() -> i32
       CheckOutput(None)
     )
   }
+
+  test("check closure with annotated parameter passed as argument") {
+    fuse(
+      """
+type Fn[A]:
+  run: A -> A
+
+fun main() -> i32
+  let s = Fn((n: i32) => n + 1)
+  let k = (i: i32) => Fn((a: i32) => a + i)
+  0
+      """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
 }
 
 class CompilerBuildTests extends CompilerTests {
@@ -8491,6 +8506,24 @@ fun main() -> i32
   0
       """,
       ExecutableOutput("20no")
+    )
+  }
+
+  test("execute call after closure with annotated parameter as argument") {
+    fuse(
+      """
+fun inc(a: i32) -> i32
+  a + 1
+
+fun apply(f: i32 -> i32, a: i32) -> i32
+  f(a)
+
+fun main() -> i32
+  let x = apply((n: i32) => n + 1, 1)
+  let y = inc(x)
+  y
+      """,
+      ExecutableOutput("", 3)
     )
   }
 }
