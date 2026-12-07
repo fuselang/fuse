@@ -2730,6 +2730,21 @@ fun main() -> i32
       CheckOutput(None)
     )
   }
+
+  test("check closure with annotated parameter passed as argument") {
+    fuse(
+      """
+type Fn[A]:
+  run: A -> A
+
+fun main() -> i32
+  let s = Fn((n: i32) => n + 1)
+  let k = (i: i32) => Fn((a: i32) => a + i)
+  0
+      """,
+      CheckOutput(None, includeStdlib = false)
+    )
+  }
 }
 
 class CompilerBuildTests extends CompilerTests {
@@ -4030,41 +4045,43 @@ fun main() -> i32
  store (CTuple t10 t21)
 
 State'i32'i32 run''4 =
- store (CState run''4)
+ p6 <- store run''4
+ store (CState p6)
 
 value a6 =
  p9 <- fetch a6
- p11'' <- do
+ p12 <- do
    case p9 of
     (CState p10) ->
      pure p10
- t13 <-  apply1_i32_to_Tuple_i32__i32 p11'' 1
- p16 <- fetch t13
- p19 <- do
-   case p16 of
-    (CTuple p17 p18) ->
-     pure p17
- p21 <- fetch t13
- p24 <- do
-   case p21 of
-    (CTuple p22 p23) ->
-     pure p23
- _prim_int_add p19 p24
+ p11'' <- fetch p12
+ t14 <-  apply1_i32_to_Tuple_i32__i32 p11'' 1
+ p17 <- fetch t14
+ p20 <- do
+   case p17 of
+    (CTuple p18 p19) ->
+     pure p18
+ p22 <- fetch t14
+ p25 <- do
+   case p22 of
+    (CTuple p23 p24) ->
+     pure p24
+ _prim_int_add p20 p25
 
-grinMain _24 =
- p34 <- pure (P1c26 )
- p35 <- State'i32'i32 p34
- value p35
+grinMain _25 =
+ p35 <- pure (P1c27 )
+ p36 <- State'i32'i32 p35
+ value p36
 
-c26 a26 =
- p28 <- _prim_int_add a26 1
- p29 <- _prim_int_add a26 2
- Tuple'i32'i32 p28 p29
+c27 a27 =
+ p29 <- _prim_int_add a27 1
+ p30 <- _prim_int_add a27 2
+ Tuple'i32'i32 p29 p30
 
-apply1_i32_to_Tuple_i32__i32 p36 p37 =
- case p36 of
-  (P1c26) ->
-   c26 p37
+apply1_i32_to_Tuple_i32__i32 p37 p38 =
+ case p37 of
+  (P1c27) ->
+   c27 p38
 """)
     )
   }
@@ -8403,6 +8420,160 @@ fun main() -> i32
   l.each(inc).first(0)
       """,
       ExecutableOutput("", 2)
+    )
+  }
+
+  test("execute operator on result of bounded generic call") {
+    fuse(
+      """
+trait Describe:
+  fun describe(self) -> str;
+
+type Box[T]:
+  value: T
+
+impl Describe for Box[T]:
+  fun describe(self) -> str
+    "box"
+
+fun announce[T: Describe](t: T) -> str
+  "Got " + t.describe()
+
+fun main() -> i32
+  _print(announce(Box(5)) + "!")
+  0
+      """,
+      ExecutableOutput("Got box!")
+    )
+  }
+
+  test("execute constructor gets type parameter from return type") {
+    fuse(
+      """
+type Result[E, A]:
+  Err(E)
+  Ok(A)
+
+fun fail(e: str) -> Result[str, i32]
+  Err(e)
+
+fun succeed(a: i32) -> Result[str, i32]
+  let b = a + 1
+  Ok(b)
+
+fun show(r: Result[str, i32]) -> str
+  match r:
+    Err(e) => e
+    Ok(a) => int_to_str(a)
+
+fun main() -> i32
+  _print(show(succeed(1)))
+  _print(show(fail("no")))
+  0
+      """,
+      ExecutableOutput("2no")
+    )
+  }
+
+  test("execute trait instance for sum type with two type parameters") {
+    fuse(
+      """
+trait Functor:
+  fun map[A, B](self: Self[A], f: A -> B) -> Self[B];
+
+type Result[E, A]:
+  Err(E)
+  Ok(A)
+
+impl Functor for Result[E]:
+  fun map[A, B](self: Result[E, A], f: A -> B) -> Result[E, B]
+    match self:
+      Err(e) => Err(e)
+      Ok(a) => Ok(f(a))
+
+fun fail(e: str) -> Result[str, i32]
+  Err(e)
+
+fun succeed(a: i32) -> Result[str, i32]
+  Ok(a)
+
+fun show(r: Result[str, i32]) -> str
+  match r:
+    Err(e) => e
+    Ok(a) => int_to_str(a)
+
+fun main() -> i32
+  _print(show(succeed(2).map(a => a * 10)))
+  _print(show(fail("no").map(a => a * 10)))
+  0
+      """,
+      ExecutableOutput("20no")
+    )
+  }
+
+  test("execute call after closure with annotated parameter as argument") {
+    fuse(
+      """
+fun inc(a: i32) -> i32
+  a + 1
+
+fun apply(f: i32 -> i32, a: i32) -> i32
+  f(a)
+
+fun main() -> i32
+  let x = apply((n: i32) => n + 1, 1)
+  let y = inc(x)
+  y
+      """,
+      ExecutableOutput("", 3)
+    )
+  }
+
+  test("execute records holding different closures") {
+    fuse(
+      """
+type Fn[A]:
+  run: A -> A
+
+fun main() -> i32
+  let s = Fn((n: i32) => n + 1)
+  let k = (i: i32) => Fn((a: i32) => a + i)
+  let t = k(10)
+  (s.run)(1) + (t.run)(1)
+      """,
+      ExecutableOutput("", 13)
+    )
+  }
+
+  test("execute trait instance for state") {
+    fuse(
+      """
+trait Monad2:
+  fun unit2[A](a: A) -> Self[A];
+  fun bind[A, B](self: Self[A], f: A -> Self[B]) -> Self[B];
+
+type Tuple[A, B](A, B)
+
+type State[S, A]:
+  run: S -> Tuple[A, S]
+
+impl Monad2 for State[S]:
+  fun unit2[A](a: A) -> State[S, A]
+    State((s: S) => Tuple(a, s))
+
+  fun bind[A, B](self: State[S, A], f: A -> State[S, B]) -> State[S, B]
+    State((s: S) => {
+      let v = (self.run)(s)
+      (f(v.1).run)(v.2)
+    })
+
+fun main() -> IO[Unit]
+  let s = State((n: i32) => Tuple(n + 1, n))
+  let s1 = s.bind(i => State((a: i32) => Tuple(a + i, i)))
+  let r = (s1.run)(2)
+  print(int_to_str(r.1))
+      """,
+      ExecutableOutput("5", includeStdlib = true)
     )
   }
 }

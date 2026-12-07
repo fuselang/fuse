@@ -762,6 +762,28 @@ object Grin {
     case n                                          => n
   }
 
+  /** Binds the field a record projection reads to `bindVar`. The fields of a
+    * record with a function-typed field are heap pointers, so the value is
+    * fetched from the pointer the projection returns.
+    */
+  def toFieldBinds(
+      bindVar: String,
+      caseExpr: DoExpr,
+      hasBoxedFields: Boolean
+  ): ContextState[List[BindExpr]] =
+    hasBoxedFields match {
+      case true =>
+        addTempVariable().map(ptrVar =>
+          List(
+            BindExpr(show"$ptrVar <- $caseExpr", ptrVar, List(caseExpr)),
+            BindExpr(s"$bindVar <- fetch $ptrVar", bindVar, List())
+          )
+        )
+      case false =>
+        List(BindExpr(show"$bindVar <- $caseExpr", bindVar, List(caseExpr)))
+          .pure[ContextState]
+    }
+
   /** Add fetch operation if value is heap-allocated, otherwise pass through.
     * This ensures values stored on the heap are fetched before use.
     */
@@ -912,10 +934,51 @@ object Grin {
         for {
           tyD <- typeShiftOnContextDiff(ty)
           typeName <- getNameFromType(tyD)
-          recordExpr <- pureToExpr(r)
-          (prepExprs, parameters) <- prepParameters(recordExpr)
-          constr = show"store (C${typeName} $parameters)"
-        } yield MultiLineExpr(prepExprs, AppExpr(constr))
+          // NOTE: A record with a function-typed field keeps its fields
+          // behind heap pointers, like a variant does. A closure placed in
+          // the record node itself can't be typed by the heap-points-to
+          // analysis once two closures reach the same field.
+          hasFuncFields <- State.inspect { (ctx: Context) =>
+            r.v
+              .existsM { case (_, term) =>
+                typeCheck(term).map(containsFunctionType(_))
+              }
+              .runA(ctx)
+              .value
+          }
+          result <- hasFuncFields match {
+            case true =>
+              r.v
+                .traverse { case (_, term) =>
+                  for {
+                    e <- toExpr(term)
+                    (preps, param) <- prepParameters(e)
+                    storeVar <- addTempVariable()
+                  } yield (
+                    preps :+ BindExpr(
+                      s"$storeVar <- store $param",
+                      storeVar,
+                      List()
+                    ),
+                    storeVar
+                  )
+                }
+                .map(fields =>
+                  MultiLineExpr(
+                    fields.flatMap(_._1),
+                    AppExpr(
+                      show"store (C${typeName} ${fields.map(_._2).mkString(" ")})"
+                    )
+                  )
+                )
+            case false =>
+              for {
+                recordExpr <- pureToExpr(r)
+                (prepExprs, parameters) <- prepParameters(recordExpr)
+                constr = show"store (C${typeName} $parameters)"
+              } yield MultiLineExpr(prepExprs, AppExpr(constr))
+          }
+        } yield result
       case TermApp(_, value, svalue) =>
         for {
           v <- pureToExpr(value)
@@ -1116,6 +1179,7 @@ object Grin {
               )
           }
           isFunctionField <- isFunctionType(fieldType)
+          hasBoxedFields = containsFunctionType(exprType)
           result2 <- isFunctionField match {
             case true =>
               // For function fields, return as FunctionValue (partial application)
@@ -1137,13 +1201,19 @@ object Grin {
                     )
                   )
                 )
+                fieldBinds <- toFieldBinds(bindVar, caseExpr, hasBoxedFields)
+                // NOTE: The type of the field selects the closures the call
+                // is dispatched over. Without it, every closure of the same
+                // arity is a candidate.
+                resolvedFieldType <- resolveTypeConstructors(fieldType)
               } yield MultiLineExpr(
-                finalPrepExprs :+ BindExpr(
-                  show"$bindVar <- $caseExpr",
+                finalPrepExprs ++ fieldBinds,
+                FunctionValue(
                   bindVar,
-                  List(caseExpr)
-                ),
-                FunctionValue(bindVar, arity)
+                  arity,
+                  None,
+                  typeToKey(resolvedFieldType)
+                )
               )
             case false =>
               // For non-function fields, use original do/pure wrapping
@@ -1160,12 +1230,9 @@ object Grin {
                     )
                   )
                 )
+                fieldBinds <- toFieldBinds(bindVar, caseExpr, hasBoxedFields)
               } yield MultiLineExpr(
-                finalPrepExprs :+ BindExpr(
-                  show"$bindVar <- $caseExpr",
-                  bindVar,
-                  List(caseExpr)
-                ),
+                finalPrepExprs ++ fieldBinds,
                 Value(bindVar)
               )
           }

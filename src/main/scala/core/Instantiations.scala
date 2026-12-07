@@ -534,17 +534,24 @@ object Instantiations {
           // so in-place solutions still resolve): only solution-derived
           // EVar slots harvest their `cls` (the `!name#tys#Cls` mangling),
           // matching what the saturated path produces for the same call.
-          paddedTys = (
-            arityLimitedTys.length < arity &&
-              peeled.length == arity &&
-              !isDataConstructor &&
-              !name.startsWith(Desugar.RecordConstrPrefix)
+          isUnderApplied =
+            arityLimitedTys.length < arity && peeled.length == arity
+          paddedTys <- (
+            isUnderApplied,
+            isDataConstructor,
+            name.startsWith(Desugar.RecordConstrPrefix)
           ) match {
-            case true =>
-              arityLimitedTys ::: peeled
+            // A data constructor doesn't have to mention every type
+            // parameter of its type, e.g. `Ok(a)` of `Result[E, A]` leaves
+            // `E` open. Its type arguments are taken per type parameter,
+            // and the open ones are solved by the type that's expected.
+            case (true, true, _)      => peeled.traverse(toTypeParamSolution(_))
+            case (true, false, false) =>
+              (arityLimitedTys ::: peeled
                 .drop(arityLimitedTys.length)
-                .map(ev => TypeEVar(ev.info, ev.name, List()))
-            case false => arityLimitedTys
+                .map(ev => TypeEVar(ev.info, ev.name, List())))
+                .pure[StateEither]
+            case _ => arityLimitedTys.pure[StateEither]
           }
           result <- (
             isClosureParam,
@@ -557,7 +564,7 @@ object Instantiations {
               (acc :+ Instantiation(
                 name,
                 termVar,
-                arityLimitedTys,
+                paddedTys,
                 cls,
                 Resolution.DeferredDataConstr
               )).pure[StateEither]

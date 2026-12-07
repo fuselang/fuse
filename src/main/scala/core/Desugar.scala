@@ -580,7 +580,9 @@ object Desugar {
       e1: FExpr,
       e2: FExpr
   ): StateEither[Term] = for {
-    optionFuncVar <- EitherT.liftF(toTermVar(e1.info, func))
+    optionFuncVar <- EitherT.liftF(
+      toTermVar(toOperatorInfo(e1.info, e2.info), func)
+    )
     funcVar <- optionFuncVar match {
       case Some(v) => v.pure[StateEither]
       case None    =>
@@ -591,6 +593,19 @@ object Desugar {
     t1 <- toTerm(e1)
     t2 <- toTerm(e2)
   } yield TermApp(e2.info, TermApp(e1.info, funcVar, t1), t2)
+
+  /** The position of an operator, the last character before its right operand.
+    * An operator needs a position of its own: its left operand can be a
+    * function call, and a variable is identified by its position when it's
+    * replaced with a specialized function.
+    */
+  def toOperatorInfo(leftInfo: Info, rightInfo: Info): Info = rightInfo match {
+    case FileInfo(Location(line, column, input), file) =>
+      val operatorColumn =
+        input.lastIndexWhere(!_.isWhitespace, column - 2) + 1
+      FileInfo(Location(line, operatorColumn, input), file)
+    case _ => leftInfo
+  }
 
   def toMatchCase(
       p: FPattern,
